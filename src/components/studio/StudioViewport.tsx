@@ -534,7 +534,13 @@ export function StudioViewport({
                     : 'bg-zinc-400'
               }`}
             />
-            {snapshot.fps > 0 ? `${snapshot.fps} FPS` : snapshot.isPlaying ? 'LIVE' : 'IDLE'}
+            {snapshot.isPlaying
+              ? snapshot.fps > 0
+                ? `${snapshot.fps} FPS`
+                : 'LIVE'
+              : snapshot.sourceKind === 'generative' || snapshot.isVideoOrWebcam
+                ? 'PAUSED'
+                : 'IDLE'}
           </span>
           <span className="text-zinc-600">|</span>
           <span>

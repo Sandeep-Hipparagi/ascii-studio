@@ -513,6 +513,10 @@ export class AsciiEngine {
   public setPlaying(playing: boolean): void {
     if (this.isPlaying === playing) return;
     this.isPlaying = playing;
+    if (!playing) {
+      this.currentFps = 0;
+      this.fpsFrameCount = 0;
+    }
 
     const video = this.media.getVideoElement();
     if (this.sourceKind === 'media' && video) {
