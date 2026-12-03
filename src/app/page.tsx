@@ -41,6 +41,7 @@ export default function AsciiStudioPage() {
     updateUniform,
     loadMediaFile,
     loadSamplePreset,
+    loadCuratedSample,
     toggleWebcam,
     toggleAudioMic,
     loadAudioFile,
@@ -155,6 +156,7 @@ export default function AsciiStudioPage() {
             onStopAudio={stopAudio}
             onLoadFile={loadMediaFile}
             onLoadSamplePreset={loadSamplePreset}
+            onLoadCuratedSample={loadCuratedSample}
             onRenderCompareSource={renderCompareSource}
             onResetSimulation={resetSimulation}
             onOpenExport={() => setExportOpen(true)}

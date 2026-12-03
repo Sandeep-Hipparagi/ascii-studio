@@ -20,8 +20,12 @@ import {
 } from '../engine/audio/AudioAnalyzer';
 import { AsciiEngine } from '../engine/core/AsciiEngine';
 import {
+  REALTIME_STYLE_SAMPLE_IDS,
   REALTIME_STYLE_SAMPLE_PATHS,
   createProceduralSampleCanvas,
+  getCuratedSampleById,
+  loadSampleImageByUrl,
+  loadSampleVideoByUrl,
   loadStyleSampleImage,
   type SamplePresetId,
 } from '../engine/realtime/samplePresets';
@@ -80,6 +84,7 @@ const SERVER_SNAPSHOT: AsciiEngineSnapshot = {
   isWebcamActive: false,
   isVideoOrWebcam: false,
   hasMediaInput: false,
+  activeSampleId: 'natya-portrait',
   isContextLost: false,
   mediaRevision: 0,
   fps: 0,
@@ -114,11 +119,13 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
   const engineRef = useRef<AsciiEngine | null>(null);
   const pendingStyleIdRef = useRef<string | null>(null);
   const activeStyleIdRef = useRef<string | null>(null);
+  const lastRealtimeStyleIdRef = useRef<string>(initialStyleId);
   const hasCustomMediaRef = useRef(false);
   const sampleRequestSeqRef = useRef(0);
   const audioAnalyzerRef = useRef<AudioAnalyzer | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const ownedBitmapRef = useRef<ImageBitmap | null>(null);
+  const ownedVideoElRef = useRef<HTMLVideoElement | null>(null);
   const webcamStreamRef = useRef<MediaStream | null>(null);
   const pointerDownRef = useRef(false);
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -135,6 +142,16 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
     if (ownedBitmapRef.current) {
       ownedBitmapRef.current.close();
       ownedBitmapRef.current = null;
+    }
+  }, []);
+
+  const disposeOwnedVideo = useCallback(() => {
+    if (ownedVideoElRef.current) {
+      const v = ownedVideoElRef.current;
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+      ownedVideoElRef.current = null;
     }
   }, []);
 
@@ -163,15 +180,19 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
     const targetStyleId = pendingStyleIdRef.current ?? initialStyleId;
     pendingStyleIdRef.current = null;
     const initialPlugin = getStyleById(targetStyleId) ?? getStyleById(initialStyleId);
-    engine.setMediaInput(createProceduralSampleCanvas('calibration'));
+    engine.setMediaInput(createProceduralSampleCanvas('calibration'), 'calibration');
     if (initialPlugin) {
       activeStyleIdRef.current = initialPlugin.id;
+      if (initialPlugin.mode === 'realtime') {
+        lastRealtimeStyleIdRef.current = initialPlugin.id;
+      }
       engine.setStylePlugin(initialPlugin);
       if (
         initialPlugin.mode === 'realtime' &&
         REALTIME_STYLE_SAMPLE_PATHS[initialPlugin.id]
       ) {
         const reqSeq = ++sampleRequestSeqRef.current;
+        const mappedSampleId = REALTIME_STYLE_SAMPLE_IDS[initialPlugin.id] ?? null;
         void loadStyleSampleImage(initialPlugin.id).then((img) => {
           if (
             !cancelled &&
@@ -180,7 +201,7 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
             sampleRequestSeqRef.current === reqSeq &&
             engineRef.current === engine
           ) {
-            engine.setMediaInput(img);
+            engine.setMediaInput(img, mappedSampleId);
           }
         });
       }
@@ -215,10 +236,11 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
       stopWebcamStream();
       revokeObjectUrl();
       engine.dispose();
+      disposeOwnedVideo();
       closeOwnedBitmap();
       engineRef.current = null;
     };
-  }, [closeOwnedBitmap, initialStyleId, revokeObjectUrl, stopWebcamStream]);
+  }, [closeOwnedBitmap, disposeOwnedVideo, initialStyleId, revokeObjectUrl, stopWebcamStream]);
 
   const subscribe = useCallback((listener: () => void) => {
     const engine = engineRef.current;
@@ -238,6 +260,20 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
 
   // --- Action Handlers ---
 
+  const ensureRealtimeTarget = useCallback((engine: AsciiEngine) => {
+    const snap = engine.getSnapshot();
+    if (snap.sourceKind === 'media' && snap.activeStyleId) return;
+    const target =
+      getStyleById(lastRealtimeStyleIdRef.current) ?? getStyleById('classic-density');
+    if (target && target.mode === 'realtime') {
+      activeStyleIdRef.current = target.id;
+      engine.setStylePlugin(target);
+      if (typeof window !== 'undefined' && window.location.pathname === '/') {
+        window.history.replaceState(null, '', `/?style=${encodeURIComponent(target.id)}`);
+      }
+    }
+  }, []);
+
   const setStyle = useCallback(
     (styleId: string, options?: { readonly fromUrl?: boolean; readonly syncUrl?: boolean }) => {
       const plugin = getStyleById(styleId);
@@ -245,6 +281,10 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
 
       if (options?.fromUrl && activeStyleIdRef.current === plugin.id) {
         return;
+      }
+
+      if (plugin.mode === 'realtime') {
+        lastRealtimeStyleIdRef.current = plugin.id;
       }
 
       const engine = engineRef.current;
@@ -269,7 +309,7 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
       }
 
       if (plugin.mode === 'realtime' && !engine.getSnapshot().hasMediaInput) {
-        engine.setMediaInput(createProceduralSampleCanvas('calibration'));
+        engine.setMediaInput(createProceduralSampleCanvas('calibration'), 'calibration');
       }
       engine.setStylePlugin(plugin);
 
@@ -279,6 +319,7 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
         REALTIME_STYLE_SAMPLE_PATHS[plugin.id]
       ) {
         const reqSeq = ++sampleRequestSeqRef.current;
+        const mappedSampleId = REALTIME_STYLE_SAMPLE_IDS[plugin.id] ?? null;
         void loadStyleSampleImage(plugin.id).then((img) => {
           if (
             img &&
@@ -287,7 +328,7 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
             engineRef.current === engine &&
             engine.getSnapshot().activeStyleId === plugin.id
           ) {
-            engine.setMediaInput(img);
+            engine.setMediaInput(img, mappedSampleId);
           }
         });
       }
@@ -303,13 +344,76 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
     (presetId: SamplePresetId) => {
       const engine = engineRef.current;
       if (!engine) return;
+      sampleRequestSeqRef.current += 1;
       hasCustomMediaRef.current = true;
       stopWebcamStream();
       revokeObjectUrl();
-      engine.setMediaInput(createProceduralSampleCanvas(presetId));
+      ensureRealtimeTarget(engine);
+      engine.setMediaInput(createProceduralSampleCanvas(presetId), presetId);
+      disposeOwnedVideo();
       closeOwnedBitmap();
     },
-    [closeOwnedBitmap, revokeObjectUrl, stopWebcamStream]
+    [closeOwnedBitmap, disposeOwnedVideo, ensureRealtimeTarget, revokeObjectUrl, stopWebcamStream]
+  );
+
+  const loadCuratedSample = useCallback(
+    async (sampleId: string): Promise<void> => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const asset = getCuratedSampleById(sampleId);
+      if (!asset) {
+        throw new Error(`Unknown sample preset: "${sampleId}"`);
+      }
+
+      if (asset.category === 'procedural') {
+        loadSamplePreset(asset.id as SamplePresetId);
+        return;
+      }
+
+      const reqSeq = ++sampleRequestSeqRef.current;
+
+      if (asset.category === 'image') {
+        const img = await loadSampleImageByUrl(asset.src);
+        if (!img) {
+          throw new Error(`Failed to load sample image: ${asset.label}`);
+        }
+        if (sampleRequestSeqRef.current !== reqSeq || engineRef.current !== engine) {
+          return;
+        }
+        hasCustomMediaRef.current = true;
+        stopWebcamStream();
+        revokeObjectUrl();
+        ensureRealtimeTarget(engine);
+        engine.setMediaInput(img, asset.id);
+        disposeOwnedVideo();
+        closeOwnedBitmap();
+        return;
+      }
+
+      const video = await loadSampleVideoByUrl(asset.src);
+      if (sampleRequestSeqRef.current !== reqSeq || engineRef.current !== engine) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        return;
+      }
+      hasCustomMediaRef.current = true;
+      stopWebcamStream();
+      revokeObjectUrl();
+      ensureRealtimeTarget(engine);
+      engine.setMediaInput(video, asset.id);
+      disposeOwnedVideo();
+      ownedVideoElRef.current = video;
+      closeOwnedBitmap();
+    },
+    [
+      closeOwnedBitmap,
+      disposeOwnedVideo,
+      ensureRealtimeTarget,
+      loadSamplePreset,
+      revokeObjectUrl,
+      stopWebcamStream,
+    ]
   );
 
   const loadMediaFile = useCallback(
@@ -350,11 +454,15 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
           });
 
           await video.play().catch(() => {});
+          sampleRequestSeqRef.current += 1;
           hasCustomMediaRef.current = true;
           stopWebcamStream();
           revokeObjectUrl();
           objectUrlRef.current = url;
-          engine.setMediaInput(video);
+          ensureRealtimeTarget(engine);
+          engine.setMediaInput(video, null);
+          disposeOwnedVideo();
+          ownedVideoElRef.current = video;
           closeOwnedBitmap();
           return;
         }
@@ -382,11 +490,14 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
               })
             : await createImageBitmap(img);
 
+        sampleRequestSeqRef.current += 1;
         hasCustomMediaRef.current = true;
         stopWebcamStream();
         revokeObjectUrl();
         objectUrlRef.current = url;
-        engine.setMediaInput(bitmap);
+        ensureRealtimeTarget(engine);
+        engine.setMediaInput(bitmap, null);
+        disposeOwnedVideo();
         closeOwnedBitmap();
         ownedBitmapRef.current = bitmap;
       } catch (err) {
@@ -394,7 +505,13 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
         throw err;
       }
     },
-    [closeOwnedBitmap, revokeObjectUrl, stopWebcamStream]
+    [
+      closeOwnedBitmap,
+      disposeOwnedVideo,
+      ensureRealtimeTarget,
+      revokeObjectUrl,
+      stopWebcamStream,
+    ]
   );
 
   const toggleWebcam = useCallback(async (): Promise<void> => {
@@ -407,6 +524,7 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
       const activeId = engine.getSnapshot().activeStyleId ?? 'classic-density';
       if (REALTIME_STYLE_SAMPLE_PATHS[activeId]) {
         const reqSeq = ++sampleRequestSeqRef.current;
+        const mappedSampleId = REALTIME_STYLE_SAMPLE_IDS[activeId] ?? null;
         void loadStyleSampleImage(activeId).then((img) => {
           if (
             img &&
@@ -414,13 +532,13 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
             sampleRequestSeqRef.current === reqSeq &&
             engineRef.current === engine
           ) {
-            engine.setMediaInput(img);
+            engine.setMediaInput(img, mappedSampleId);
           } else if (engineRef.current === engine && !engine.getSnapshot().hasMediaInput) {
-            engine.setMediaInput(createProceduralSampleCanvas('calibration'));
+            engine.setMediaInput(createProceduralSampleCanvas('calibration'), 'calibration');
           }
         });
       } else {
-        engine.setMediaInput(createProceduralSampleCanvas('calibration'));
+        engine.setMediaInput(createProceduralSampleCanvas('calibration'), 'calibration');
       }
       return;
     }
@@ -433,12 +551,21 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
       video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
       audio: false,
     });
+    sampleRequestSeqRef.current += 1;
     hasCustomMediaRef.current = true;
     revokeObjectUrl();
     webcamStreamRef.current = stream;
-    engine.setMediaInput(stream);
+    ensureRealtimeTarget(engine);
+    engine.setMediaInput(stream, null);
+    disposeOwnedVideo();
     closeOwnedBitmap();
-  }, [closeOwnedBitmap, revokeObjectUrl, stopWebcamStream]);
+  }, [
+    closeOwnedBitmap,
+    disposeOwnedVideo,
+    ensureRealtimeTarget,
+    revokeObjectUrl,
+    stopWebcamStream,
+  ]);
 
   const getAudioAnalyzer = useCallback((): AudioAnalyzer => {
     if (!audioAnalyzerRef.current) {
@@ -667,6 +794,7 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
     updateUniform,
     loadMediaFile,
     loadSamplePreset,
+    loadCuratedSample,
     toggleWebcam,
     toggleAudioMic,
     loadAudioFile,

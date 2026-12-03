@@ -1,30 +1,137 @@
 /**
- * Procedural Studio Sample Canvas Generators.
+ * Curated & Procedural Studio Sample Catalog and Media Loaders.
  * Shared across `useAsciiEngine` and `/styles` thumbnail previews so cards
- * and workspace render identical clean-room test artwork.
+ * and workspace render identical clean-room and curated reference artwork.
  */
 
 export type SamplePresetId = 'calibration' | 'rings' | 'prism';
+export type CuratedSampleCategory = 'image' | 'video' | 'procedural';
+
+export interface CuratedSampleAsset {
+  readonly id: string;
+  readonly label: string;
+  readonly category: CuratedSampleCategory;
+  readonly src: string;
+  readonly description: string;
+  readonly durationLabel?: string;
+}
+
+export const CURATED_SAMPLE_ASSETS: readonly CuratedSampleAsset[] = [
+  // Curated Monochrome Classical Dance Images
+  {
+    id: 'odissi-trio',
+    label: 'Odissi Trio',
+    category: 'image',
+    src: '/samples/odissi-trio.jpg',
+    description: 'Three classical Odissi dancers in dramatic chiaroscuro pose.',
+  },
+  {
+    id: 'classical-gaze',
+    label: 'Classical Gaze',
+    category: 'image',
+    src: '/samples/classical-gaze.jpg',
+    description: 'Close-up classical dancer framing eyes with ornate silver bangles and rings.',
+  },
+  {
+    id: 'bharatanatyam-offering',
+    label: 'Bharatanatyam Offering',
+    category: 'image',
+    src: '/samples/bharatanatyam-offering.jpg',
+    description: 'Side-profile Bharatanatyam dancer in low-key spotlight with extended hands.',
+  },
+  {
+    id: 'natya-portrait',
+    label: 'Natya Portrait',
+    category: 'image',
+    src: '/samples/natya-portrait.jpg',
+    description: 'Centered low-key studio portrait of classical dancer in traditional jewelry.',
+  },
+  {
+    id: 'hasta-mudra-silver',
+    label: 'Hasta Mudra (Silver)',
+    category: 'image',
+    src: '/samples/hasta-mudra-silver.jpg',
+    description: 'High-contrast silver-bangled classical dance hand mudras on pure black.',
+  },
+  {
+    id: 'hasta-mudra-sketch',
+    label: 'Hasta Mudra (Sketch)',
+    category: 'image',
+    src: '/samples/hasta-mudra-sketch.jpg',
+    description: 'Charcoal-textured classical dance hand mudras on pure black.',
+  },
+
+  // Golden Mandala Motion Loops (15s)
+  {
+    id: 'golden-mandala-bloom',
+    label: 'Golden Mandala Bloom',
+    category: 'video',
+    src: '/samples/golden-mandala-bloom.mp4',
+    description: '15s radial golden sacred-geometry mandala expansion loop.',
+    durationLabel: '15s',
+  },
+  {
+    id: 'golden-kaleidoscope-loom',
+    label: 'Golden Kaleidoscope Loom',
+    category: 'video',
+    src: '/samples/golden-kaleidoscope-loom.mp4',
+    description: '15s symmetrical golden filigree kaleidoscope motion loop.',
+    durationLabel: '15s',
+  },
+
+  // Procedural Generators
+  {
+    id: 'calibration',
+    label: 'Calibration Grid',
+    category: 'procedural',
+    src: 'procedural://calibration',
+    description: 'Procedural nebula sphere and elliptical ring tonal calibration card.',
+  },
+  {
+    id: 'rings',
+    label: 'Concentric Rings',
+    category: 'procedural',
+    src: 'procedural://rings',
+    description: 'Procedural concentric chromatic rings for Sobel edge testing.',
+  },
+  {
+    id: 'prism',
+    label: 'Chromatic Prism',
+    category: 'procedural',
+    src: 'procedural://prism',
+    description: 'Procedural triangular prism gradient for dithering and ramp calibration.',
+  },
+] as const;
 
 export const REALTIME_STYLE_SAMPLE_PATHS: Readonly<Record<string, string>> = {
-  'classic-density': '/samples/golden-lotus.jpg',
-  'sobel-edge': '/samples/luminous-butterfly.jpg',
-  'bayer-dither': '/samples/prism-flower.jpg',
-  'braille-highres': '/samples/cosmic-bloom.jpg',
+  'classic-density': '/samples/natya-portrait.jpg',
+  'sobel-edge': '/samples/hasta-mudra-silver.jpg',
+  'bayer-dither': '/samples/odissi-trio.jpg',
+  'braille-highres': '/samples/classical-gaze.jpg',
 };
 
-const styleSampleCache = new Map<string, Promise<HTMLImageElement | null>>();
+export const REALTIME_STYLE_SAMPLE_IDS: Readonly<Record<string, string>> = {
+  'classic-density': 'natya-portrait',
+  'sobel-edge': 'hasta-mudra-silver',
+  'bayer-dither': 'odissi-trio',
+  'braille-highres': 'classical-gaze',
+};
+
+export function getCuratedSampleById(id: string): CuratedSampleAsset | undefined {
+  return CURATED_SAMPLE_ASSETS.find((asset) => asset.id === id);
+}
+
+const sampleImageCache = new Map<string, Promise<HTMLImageElement | null>>();
 
 /**
- * Asynchronously loads and caches the reference JPG assigned to a Real-Time
- * style with `crossOrigin = 'anonymous'` so `getImageData()` never taints the canvas.
+ * Asynchronously loads and caches an image URL with `crossOrigin = 'anonymous'`
+ * and `img.decode()` so `getImageData()` never taints the canvas.
  */
-export function loadStyleSampleImage(styleId: string): Promise<HTMLImageElement | null> {
+export function loadSampleImageByUrl(url: string): Promise<HTMLImageElement | null> {
   if (typeof window === 'undefined') return Promise.resolve(null);
-  const src = REALTIME_STYLE_SAMPLE_PATHS[styleId];
-  if (!src) return Promise.resolve(null);
+  if (!url) return Promise.resolve(null);
 
-  const cached = styleSampleCache.get(src);
+  const cached = sampleImageCache.get(url);
   if (cached) return cached;
 
   const promise = new Promise<HTMLImageElement | null>((resolve) => {
@@ -38,12 +145,65 @@ export function loadStyleSampleImage(styleId: string): Promise<HTMLImageElement 
         resolve(img);
       }
     };
-    img.onerror = () => resolve(null);
-    img.src = src;
+    img.onerror = () => {
+      sampleImageCache.delete(url);
+      resolve(null);
+    };
+    img.src = url;
   });
 
-  styleSampleCache.set(src, promise);
+  sampleImageCache.set(url, promise);
   return promise;
+}
+
+/**
+ * Loads the curated reference JPG mapped to a Real-Time style ID.
+ */
+export function loadStyleSampleImage(styleId: string): Promise<HTMLImageElement | null> {
+  const src = REALTIME_STYLE_SAMPLE_PATHS[styleId];
+  if (!src) return Promise.resolve(null);
+  return loadSampleImageByUrl(src);
+}
+
+/**
+ * Creates and preloads a muted looping `<video>` element for curated MP4 motion
+ * sample URLs without leaking object URLs.
+ */
+export function loadSampleVideoByUrl(url: string): Promise<HTMLVideoElement> {
+  if (typeof document === 'undefined') {
+    return Promise.reject(new Error('Video playback requires a browser environment.'));
+  }
+
+  const video = document.createElement('video');
+  video.crossOrigin = 'anonymous';
+  video.muted = true;
+  video.loop = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+  video.src = url;
+
+  return new Promise<HTMLVideoElement>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      video.onloadeddata = null;
+      video.onerror = null;
+    };
+    video.onloadeddata = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      void video.play().catch(() => {});
+      resolve(video);
+    };
+    video.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      video.removeAttribute('src');
+      video.load();
+      reject(new Error(`Failed to decode sample video: ${url}`));
+    };
+  });
 }
 
 export function createProceduralSampleCanvas(

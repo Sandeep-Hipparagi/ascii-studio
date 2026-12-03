@@ -155,6 +155,8 @@ export class AsciiEngine {
   private lastCols = 0;
   private lastRows = 0;
   private mediaRevision = 0;
+  private activeSampleId: string | null = null;
+  private pausedVideoOnModeSwitch = false;
 
   // External Store Subscription (React useSyncExternalStore)
   private readonly listeners = new Set<() => void>();
@@ -294,7 +296,7 @@ export class AsciiEngine {
     }
   }
 
-  public setMediaInput(input: MediaInput | null): void {
+  public setMediaInput(input: MediaInput | null, sampleId: string | null = null): void {
     this.sourceKind = 'media';
     this.activePlugin = null;
     this.disposeGlslRunner();
@@ -303,6 +305,8 @@ export class AsciiEngine {
     this.workerSim = null;
 
     this.media.setInput(input);
+    this.activeSampleId = sampleId;
+    this.pausedVideoOnModeSwitch = false;
     this.mediaRevision += 1;
     this.isPlaying = this.media.isContinuousMedia();
     this.markDirty();
@@ -344,7 +348,14 @@ export class AsciiEngine {
       this.atlas.ensureBrailleRange();
     }
 
-    this.isPlaying = this.media.isContinuousMedia();
+    const video = this.media.getVideoElement();
+    if (video && this.pausedVideoOnModeSwitch) {
+      this.pausedVideoOnModeSwitch = false;
+      void video.play().catch(() => {});
+      this.isPlaying = true;
+    } else {
+      this.isPlaying = this.media.isContinuousMedia();
+    }
     this.media.markDirty();
     this.markDirty();
     this.syncScheduler();
@@ -355,6 +366,12 @@ export class AsciiEngine {
     plugin: GenerativeStylePlugin,
     initialParams?: Readonly<Record<string, UniformValue>>
   ): void {
+    const activeVideo = this.media.getVideoElement();
+    if (activeVideo && !activeVideo.paused && !activeVideo.ended) {
+      activeVideo.pause();
+      this.pausedVideoOnModeSwitch = true;
+    }
+
     this.sourceKind = 'generative';
     this.activeRealtimePlugin = null;
     this.activePlugin = plugin;
@@ -487,6 +504,10 @@ export class AsciiEngine {
     }
 
     return { cols, rows, glyphs, fgRgba, bgRgba };
+  }
+
+  public setPaused(paused: boolean): void {
+    this.setPlaying(!paused);
   }
 
   public setPlaying(playing: boolean): void {
@@ -1792,6 +1813,7 @@ void main() {
       isWebcamActive: this.media.isWebcamActive(),
       isVideoOrWebcam: this.media.isVideoOrWebcam(),
       hasMediaInput: this.media.hasInput(),
+      activeSampleId: this.activeSampleId,
       isContextLost: !this.renderer.canRender(),
       mediaRevision: this.mediaRevision,
       fps: this.currentFps,

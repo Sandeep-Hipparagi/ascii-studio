@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -19,6 +21,12 @@ import { exportSvg } from '../export/SvgVectorExporter';
 import { exportAnsiTrueColor, exportPlainText, safeGlyph } from '../export/TextAnsiExporter';
 import { ReactionDiffusionStyle } from '../generative/ReactionDiffusionStyle';
 import { GLSL_PRELUDE } from '../glsl/prelude.glsl';
+import {
+  CURATED_SAMPLE_ASSETS,
+  REALTIME_STYLE_SAMPLE_IDS,
+  REALTIME_STYLE_SAMPLE_PATHS,
+  getCuratedSampleById,
+} from '../realtime/samplePresets';
 import { BayerDitherStyle } from '../realtime/styles/BayerDitherStyle';
 import { BrailleHighResStyle } from '../realtime/styles/BrailleHighResStyle';
 import { ClassicDensityStyle } from '../realtime/styles/ClassicDensityStyle';
@@ -464,6 +472,55 @@ describe('Export Parity, Vector Braille & Invert Flag Consistency', () => {
       (globalThis as { document?: unknown }).document = origDoc;
       globalThis.requestAnimationFrame = origRaf;
       globalThis.cancelAnimationFrame = origCancelRaf;
+    }
+  });
+});
+
+describe('Curated Sample Assets & Real-Time Style Mappings', () => {
+  it('validates CURATED_SAMPLE_ASSETS integrity, kebab-case paths, and public/samples files', () => {
+    const ids = new Set<string>();
+    const images = CURATED_SAMPLE_ASSETS.filter((a) => a.category === 'image');
+    const videos = CURATED_SAMPLE_ASSETS.filter((a) => a.category === 'video');
+    const procedural = CURATED_SAMPLE_ASSETS.filter((a) => a.category === 'procedural');
+
+    expect(images).toHaveLength(6);
+    expect(videos).toHaveLength(2);
+    expect(procedural).toHaveLength(3);
+
+    for (const asset of CURATED_SAMPLE_ASSETS) {
+      expect(asset.id).toMatch(/^[a-z0-9-]+$/);
+      expect(ids.has(asset.id)).toBe(false);
+      ids.add(asset.id);
+      expect(asset.label.trim().length).toBeGreaterThan(0);
+      expect(asset.description.trim().length).toBeGreaterThan(0);
+      expect(getCuratedSampleById(asset.id)).toEqual(asset);
+
+      if (asset.category === 'image' || asset.category === 'video') {
+        expect(asset.src).toMatch(/^\/samples\/[a-z0-9-]+\.(jpg|mp4)$/);
+        const diskPath = path.resolve(process.cwd(), 'public', asset.src.replace(/^\//, ''));
+        expect(existsSync(diskPath)).toBe(true);
+      } else {
+        expect(asset.src).toBe(`procedural://${asset.id}`);
+      }
+    }
+  });
+
+  it('maps every Real-Time style to a curated dance study JPG', () => {
+    expect(REALTIME_STYLE_SAMPLE_PATHS).toEqual({
+      'classic-density': '/samples/natya-portrait.jpg',
+      'sobel-edge': '/samples/hasta-mudra-silver.jpg',
+      'bayer-dither': '/samples/odissi-trio.jpg',
+      'braille-highres': '/samples/classical-gaze.jpg',
+    });
+
+    for (const plugin of listStylesByMode('realtime')) {
+      const samplePath = REALTIME_STYLE_SAMPLE_PATHS[plugin.id];
+      const sampleId = REALTIME_STYLE_SAMPLE_IDS[plugin.id];
+      expect(samplePath).toBeDefined();
+      expect(sampleId).toBeDefined();
+      const asset = getCuratedSampleById(sampleId!);
+      expect(asset?.src).toBe(samplePath);
+      expect(asset?.category).toBe('image');
     }
   });
 });

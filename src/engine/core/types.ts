@@ -135,6 +135,7 @@ export interface AsciiEngineSnapshot {
   readonly isWebcamActive: boolean;
   readonly isVideoOrWebcam: boolean;
   readonly hasMediaInput: boolean;
+  readonly activeSampleId: string | null;
   readonly isContextLost: boolean;
   readonly mediaRevision: number;
   readonly fps: number;

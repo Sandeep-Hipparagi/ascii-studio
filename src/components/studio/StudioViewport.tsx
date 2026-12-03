@@ -28,7 +28,27 @@ import {
 
 import type { AudioAnalyzerState } from '../../engine/audio/AudioAnalyzer';
 import type { AsciiEngineSnapshot } from '../../engine/core/types';
+import {
+  CURATED_SAMPLE_ASSETS,
+  type CuratedSampleAsset,
+  type CuratedSampleCategory,
+} from '../../engine/realtime/samplePresets';
 import type { SamplePresetId } from '../../hooks/useAsciiEngine';
+
+const SAMPLE_MENU_SECTIONS: readonly {
+  readonly category: CuratedSampleCategory;
+  readonly heading: string;
+}[] = [
+  { category: 'image', heading: 'Curated Images' },
+  { category: 'video', heading: 'Motion Loops (15s)' },
+  { category: 'procedural', heading: 'Procedural Generators' },
+] as const;
+
+const SAMPLES_BY_CATEGORY: Readonly<Record<CuratedSampleCategory, readonly CuratedSampleAsset[]>> = {
+  image: CURATED_SAMPLE_ASSETS.filter((a) => a.category === 'image'),
+  video: CURATED_SAMPLE_ASSETS.filter((a) => a.category === 'video'),
+  procedural: CURATED_SAMPLE_ASSETS.filter((a) => a.category === 'procedural'),
+};
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4;
@@ -45,6 +65,7 @@ export interface StudioViewportProps {
   readonly onStopAudio: () => void;
   readonly onLoadFile: (file: File) => Promise<void>;
   readonly onLoadSamplePreset: (presetId: SamplePresetId) => void;
+  readonly onLoadCuratedSample: (sampleId: string) => Promise<void>;
   readonly onRenderCompareSource: (targetCanvas: HTMLCanvasElement) => boolean;
   readonly onResetSimulation: () => void;
   readonly onOpenExport: () => void;
@@ -65,6 +86,7 @@ export function StudioViewport({
   onStopAudio,
   onLoadFile,
   onLoadSamplePreset,
+  onLoadCuratedSample,
   onRenderCompareSource,
   onResetSimulation,
   onOpenExport,
@@ -75,6 +97,8 @@ export function StudioViewport({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const samplesMenuRef = useRef<HTMLDivElement | null>(null);
+  const samplesButtonRef = useRef<HTMLButtonElement | null>(null);
+  const samplesPopoverRef = useRef<HTMLDivElement | null>(null);
   const compareCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const panDragRef = useRef<{
     pointerId: number;
@@ -104,6 +128,7 @@ export function StudioViewport({
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSamplesOpen(false);
+        samplesButtonRef.current?.focus();
       }
     };
     window.addEventListener('pointerdown', onPointerDown);
@@ -113,6 +138,47 @@ export function StudioViewport({
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [samplesOpen]);
+
+  const handleSamplesMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const popover = samplesPopoverRef.current;
+    if (!popover) return;
+    const items = Array.from(
+      popover.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')
+    );
+    if (items.length === 0) return;
+
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = items[(currentIndex + 1) % items.length];
+      next?.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prev = items[(currentIndex - 1 + items.length) % items.length];
+      prev?.focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  };
+
+  const handleSelectCuratedSample = async (asset: CuratedSampleAsset) => {
+    setMediaError(null);
+    setSamplesOpen(false);
+    try {
+      if (asset.category === 'procedural') {
+        onLoadSamplePreset(asset.id as SamplePresetId);
+      } else {
+        await onLoadCuratedSample(asset.id);
+      }
+      setMediaRevision((r) => r + 1);
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : 'Failed to load sample.');
+    }
+  };
   const [compareEnabled, setCompareEnabled] = useState(false);
   const [splitPos, setSplitPos] = useState(0.5);
   const [mediaRevision, setMediaRevision] = useState(0);
@@ -610,37 +676,73 @@ export function StudioViewport({
 
         <div ref={samplesMenuRef} className="relative">
           <button
+            ref={samplesButtonRef}
             type="button"
             onClick={() => setSamplesOpen((o) => !o)}
             title="Choose Sample Preset"
             aria-label="Choose sample preset"
             aria-expanded={samplesOpen}
-            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium text-zinc-300 hover:bg-zinc-800 transition"
+            aria-haspopup="menu"
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium transition ${
+              samplesOpen
+                ? 'bg-zinc-800 text-white'
+                : 'text-zinc-300 hover:bg-zinc-800'
+            }`}
           >
             <ImageIcon className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Samples</span>
           </button>
           {samplesOpen && (
-            <div className="absolute bottom-11 left-0 w-40 rounded-lg border border-zinc-800 bg-zinc-900 p-1 shadow-xl">
-              {(
-                [
-                  { id: 'calibration', label: 'Nebula Sculpture' },
-                  { id: 'rings', label: 'Harmonic Rings' },
-                  { id: 'prism', label: 'Prism Gradient' },
-                ] as const
-              ).map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => {
-                    onLoadSamplePreset(preset.id);
-                    setMediaRevision((r) => r + 1);
-                    setSamplesOpen(false);
-                  }}
-                  className="block w-full rounded px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+            <div
+              ref={samplesPopoverRef}
+              role="menu"
+              aria-label="Curated and procedural samples"
+              onKeyDown={handleSamplesMenuKeyDown}
+              className="absolute bottom-11 -left-20 sm:left-0 z-30 max-h-[60vh] w-64 sm:w-72 overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-900/95 p-1.5 shadow-2xl backdrop-blur-md"
+            >
+              {SAMPLE_MENU_SECTIONS.map((section, sectionIdx) => (
+                <div
+                  key={section.category}
+                  className={sectionIdx > 0 ? 'mt-1.5 border-t border-zinc-800/80 pt-1.5' : ''}
                 >
-                  {preset.label}
-                </button>
+                  <div className="px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                    {section.heading}
+                  </div>
+                  <div className="space-y-0.5">
+                    {SAMPLES_BY_CATEGORY[section.category].map((asset) => {
+                      const isActive = snapshot.activeSampleId === asset.id;
+                      return (
+                        <button
+                          key={asset.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={isActive}
+                          onClick={() => void handleSelectCuratedSample(asset)}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
+                            isActive
+                              ? 'border-[#FF5500]/70 bg-[#FF5500]/10 text-white'
+                              : 'border-transparent text-zinc-200 hover:bg-zinc-800/90'
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              aria-hidden="true"
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                isActive ? 'bg-[#FF5500]' : 'bg-zinc-600'
+                              }`}
+                            />
+                            <span className="truncate font-medium">{asset.label}</span>
+                          </span>
+                          {asset.category === 'video' && (
+                            <span className="shrink-0 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-amber-300">
+                              LOOP
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               ))}
             </div>
           )}

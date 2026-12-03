@@ -296,6 +296,72 @@ async function runBrowserChecks(browserBin, baseUrl) {
         `  [browser] ${route} -> canvas ${probe.canvasW}x${probe.canvasH}, 0 console errors, 0 CSP violations`
       );
     }
+
+    // Verify Samples popover: switch to curated image & golden mandala MP4 loop cleanly
+    await pageCdp.send('Page.navigate', { url: `${baseUrl}/` });
+    await new Promise((r) => setTimeout(r, 600));
+
+    const testSampleSelection = async (labelText, expectPlaying) => {
+      const openRes = await pageCdp.send('Runtime.evaluate', {
+        expression: `(() => {
+          const btn = document.querySelector('button[aria-label="Choose sample preset"]');
+          if (!btn) return { ok: false, reason: 'missing Samples button' };
+          btn.click();
+          return { ok: true };
+        })()`,
+        returnByValue: true,
+      });
+      if (!openRes.result?.value?.ok) {
+        throw new Error(`Samples menu open failed: ${JSON.stringify(openRes.result?.value)}`);
+      }
+      await new Promise((r) => setTimeout(r, 100));
+
+      const pickRes = await pageCdp.send('Runtime.evaluate', {
+        expression: `(() => {
+          const items = Array.from(document.querySelectorAll('[role="menuitemradio"]'));
+          const match = items.find((el) => el.textContent && el.textContent.includes(${JSON.stringify(labelText)}));
+          if (!match) return { ok: false, count: items.length };
+          match.click();
+          return { ok: true };
+        })()`,
+        returnByValue: true,
+      });
+      if (!pickRes.result?.value?.ok) {
+        throw new Error(`Sample item "${labelText}" not found: ${JSON.stringify(pickRes.result?.value)}`);
+      }
+
+      const deadline = Date.now() + 8000;
+      let sampleState = null;
+      while (Date.now() < deadline) {
+        const evalState = await pageCdp.send('Runtime.evaluate', {
+          expression: `(() => {
+            const pauseBtn = document.querySelector('button[aria-label="Pause"], button[aria-label="Play"]');
+            return {
+              playbackLabel: pauseBtn ? pauseBtn.getAttribute('aria-label') : null,
+              cspViolations: window.__cspViolations || [],
+            };
+          })()`,
+          returnByValue: true,
+        });
+        sampleState = evalState.result?.value;
+        if (!expectPlaying || sampleState?.playbackLabel === 'Pause') break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+
+      if (expectPlaying && sampleState?.playbackLabel !== 'Pause') {
+        throw new Error(`Expected video sample "${labelText}" to enter playing state, got ${JSON.stringify(sampleState)}`);
+      }
+      if ((sampleState?.cspViolations ?? []).length > 0) {
+        throw new Error(`Sample "${labelText}" triggered CSP violations: ${JSON.stringify(sampleState.cspViolations)}`);
+      }
+      if (pageExceptions.length > 0 || consoleErrors.length > 0) {
+        throw new Error(`Sample "${labelText}" logged errors: ${[...pageExceptions, ...consoleErrors].join('; ')}`);
+      }
+      console.log(`  [browser] Sample "${labelText}" mounted (playback=${sampleState?.playbackLabel}), 0 errors`);
+    };
+
+    await testSampleSelection('Odissi Trio', false);
+    await testSampleSelection('Golden Mandala Bloom', true);
   } finally {
     session?.closeAll();
     await fs.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
@@ -346,10 +412,14 @@ async function run() {
       '/',
       '/styles',
       '/icon.svg',
-      '/samples/golden-lotus.jpg',
-      '/samples/luminous-butterfly.jpg',
-      '/samples/prism-flower.jpg',
-      '/samples/cosmic-bloom.jpg',
+      '/samples/odissi-trio.jpg',
+      '/samples/classical-gaze.jpg',
+      '/samples/bharatanatyam-offering.jpg',
+      '/samples/natya-portrait.jpg',
+      '/samples/hasta-mudra-silver.jpg',
+      '/samples/hasta-mudra-sketch.jpg',
+      '/samples/golden-mandala-bloom.mp4',
+      '/samples/golden-kaleidoscope-loom.mp4',
     ];
 
     for (const route of requiredRoutes) {

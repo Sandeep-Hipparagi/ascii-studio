@@ -224,8 +224,13 @@ export class MediaPipeline {
   }
 
   public setInput(input: MediaInput | null): void {
+    const prevVideo = this.activeVideoEl;
+    const prevOwnedVideo = this.ownedVideoEl;
     this.cleanupOwnedStream();
     this.detachVideoCallback();
+    if (prevVideo && prevVideo !== input && prevVideo !== prevOwnedVideo) {
+      prevVideo.pause();
+    }
     this.source = input;
     this.activeVideoEl = null;
     this.videoFrameCounter = 0;
@@ -495,6 +500,9 @@ export class MediaPipeline {
 
   public dispose(): void {
     this.detachVideoCallback();
+    if (this.activeVideoEl && this.activeVideoEl !== this.ownedVideoEl) {
+      this.activeVideoEl.pause();
+    }
     this.cleanupOwnedStream();
     this.source = null;
     this.activeVideoEl = null;
