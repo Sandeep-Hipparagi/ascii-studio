@@ -36,3 +36,6 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+      - name: Hydration & CSP smoke check
+        run: npm run smoke

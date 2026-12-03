@@ -14,7 +14,7 @@ export async function exportPng(
   engine: AsciiEngine,
   scaleFactor = 2
 ): Promise<Blob> {
-  const result = await engine.renderFrameAtTime(performance.now(), {
+  const result = await engine.renderFrameAtTime(undefined, {
     scale: Math.max(1, scaleFactor),
     output: 'blob',
     mimeType: 'image/png',
@@ -39,6 +39,7 @@ function selectSupportedVideoMime(): {
     { mimeType: 'video/webm;codecs=vp9', extension: 'webm' },
     { mimeType: 'video/webm;codecs=vp8', extension: 'webm' },
     { mimeType: 'video/webm', extension: 'webm' },
+    { mimeType: 'video/mp4;codecs=avc1', extension: 'mp4' },
     { mimeType: 'video/mp4', extension: 'mp4' },
   ];
 
@@ -48,15 +49,20 @@ function selectSupportedVideoMime(): {
     }
   }
 
-  return { mimeType: 'video/webm', extension: 'webm' };
+  throw new Error('No supported video recording MIME type (WebM/MP4) is available in this browser.');
 }
 
 export async function exportVideo(
   engine: AsciiEngine,
   durationMs: number,
   fps = 30,
-  onProgress?: (progress01: number) => void
+  onProgress?: (progress01: number) => void,
+  signal?: AbortSignal
 ): Promise<VideoExportResult> {
+  if (signal?.aborted) {
+    throw new DOMException('Video recording cancelled.', 'AbortError');
+  }
+
   const canvas = engine.getCanvas();
   if (typeof canvas.captureStream !== 'function') {
     throw new Error('canvas.captureStream() is not supported in this browser.');
@@ -87,8 +93,10 @@ export async function exportVideo(
     const startMs = performance.now();
     let progressRaf: number | null = null;
     let stopTimer: ReturnType<typeof setTimeout> | null = null;
+    let settled = false;
 
     const cleanup = (): void => {
+      signal?.removeEventListener('abort', handleAbort);
       if (progressRaf !== null) cancelAnimationFrame(progressRaf);
       if (stopTimer !== null) clearTimeout(stopTimer);
       for (const track of stream.getTracks()) {
@@ -99,12 +107,35 @@ export async function exportVideo(
       }
     };
 
+    const handleAbort = (): void => {
+      if (settled) return;
+      settled = true;
+      if (recorder.state === 'recording') {
+        recorder.ondataavailable = null;
+        recorder.onerror = null;
+        recorder.onstop = null;
+        try {
+          recorder.stop();
+        } catch {
+          // Ignore recorder stop race on abort
+        }
+      }
+      cleanup();
+      reject(new DOMException('Video recording cancelled.', 'AbortError'));
+    };
+
+    signal?.addEventListener('abort', handleAbort, { once: true });
+
     recorder.onerror = (): void => {
+      if (settled) return;
+      settled = true;
       cleanup();
       reject(new Error('Video MediaRecorder encountered a recording error.'));
     };
 
     recorder.onstop = (): void => {
+      if (settled) return;
+      settled = true;
       cleanup();
       onProgress?.(1);
       const blob = new Blob(chunks, { type: mimeType });

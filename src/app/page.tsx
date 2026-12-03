@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { ExportModal } from '../components/studio/ExportModal';
@@ -13,18 +13,19 @@ import { getStyleById, styleRegistry } from '../registry';
 function StyleQuerySync({
   onSelectStyle,
 }: {
-  readonly onSelectStyle: (styleId: string) => void;
+  readonly onSelectStyle: (
+    styleId: string,
+    options?: { readonly fromUrl?: boolean; readonly syncUrl?: boolean }
+  ) => void;
 }) {
   const searchParams = useSearchParams();
   const styleParam = searchParams.get('style');
-  const lastAppliedParamRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!styleParam || styleParam === lastAppliedParamRef.current) return;
+    if (!styleParam) return;
     const plugin = getStyleById(styleParam);
     if (!plugin) return;
-    lastAppliedParamRef.current = plugin.id;
-    onSelectStyle(plugin.id);
+    onSelectStyle(plugin.id, { fromUrl: true });
   }, [onSelectStyle, styleParam]);
 
   return null;
@@ -89,6 +90,9 @@ export default function AsciiStudioPage() {
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
         Boolean(target?.isContentEditable);
+      const isInteractiveControl = Boolean(
+        target?.closest('button, a, [role="button"], [role="switch"], [role="tab"], [role="slider"], summary')
+      );
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
         e.preventDefault();
@@ -104,12 +108,13 @@ export default function AsciiStudioPage() {
       if (isEditingText || exportOpen) return;
 
       if (e.code === 'Space') {
+        if (isInteractiveControl) return;
         e.preventDefault();
         togglePlay();
         return;
       }
 
-      if (e.key >= '1' && e.key <= '9') {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key >= '1' && e.key <= '9') {
         const idx = Number(e.key) - 1;
         const styleId = quickStyleIds[idx];
         if (styleId) {

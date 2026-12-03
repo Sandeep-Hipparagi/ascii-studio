@@ -17,11 +17,10 @@ layout(std140) uniform StudioFrame {
   uint  u_frameIndex;
   vec4  u_audioBands;
   vec4  u_pointer;
-  vec4  u_grading; // (brightness, contrast, gamma, reserved)
+  vec4  u_grading; // (brightness, contrast, gamma, invert)
 };
 
 uniform sampler2D u_prevField;
-uniform sampler2D u_spectrumTex;
 
 in vec2 v_uv;
 layout(location = 0) out vec4 outCellField;
@@ -219,6 +218,10 @@ float applyGlobalGrading(float lum) {
   float c = clamp(u_grading.y, -0.99, 1.0) * 255.0;
   float contrastFactor = (259.0 * (c + 255.0)) / (255.0 * (259.0 - c));
   y = clamp((y - 0.5) * contrastFactor + 0.5 + u_grading.x, 0.0, 1.0);
-  return clamp(pow(y, 1.0 / max(u_grading.z, 0.05)), 0.0, 1.0);
+  y = clamp(pow(y, 1.0 / max(u_grading.z, 0.05)), 0.0, 1.0);
+  if (u_grading.w > 0.5) {
+    y = 1.0 - y;
+  }
+  return y;
 }
 `;

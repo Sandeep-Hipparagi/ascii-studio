@@ -124,7 +124,7 @@ export function StyleCard({ plugin }: StyleCardProps) {
         </div>
 
         <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
-          <span className="max-w-[115px] truncate font-mono text-[10px] text-zinc-500">
+          <span className="max-w-[115px] truncate font-mono text-[10px] text-[var(--text-muted)]">
             ramp: {plugin.defaultRamp}
           </span>
 

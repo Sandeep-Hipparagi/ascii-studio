@@ -154,6 +154,7 @@ export class AsciiEngine {
   private currentFps = 0;
   private lastCols = 0;
   private lastRows = 0;
+  private mediaRevision = 0;
 
   // External Store Subscription (React useSyncExternalStore)
   private readonly listeners = new Set<() => void>();
@@ -302,6 +303,7 @@ export class AsciiEngine {
     this.workerSim = null;
 
     this.media.setInput(input);
+    this.mediaRevision += 1;
     this.isPlaying = this.media.isContinuousMedia();
     this.markDirty();
     this.syncScheduler();
@@ -467,10 +469,21 @@ export class AsciiEngine {
 
       if (!resolved) continue;
       glyphs[i] = resolved.ch;
-      fgRgba[b] = resolved.fgR;
-      fgRgba[b + 1] = resolved.fgG;
-      fgRgba[b + 2] = resolved.fgB;
-      fgRgba[b + 3] = resolved.fgA;
+      if ((resolved.flags & CELL_FLAG_INVERT_GLYPH) !== 0) {
+        fgRgba[b] = bgR;
+        fgRgba[b + 1] = bgG;
+        fgRgba[b + 2] = bgB;
+        fgRgba[b + 3] = 255;
+        bgRgba[b] = resolved.fgR;
+        bgRgba[b + 1] = resolved.fgG;
+        bgRgba[b + 2] = resolved.fgB;
+        bgRgba[b + 3] = resolved.fgA;
+      } else {
+        fgRgba[b] = resolved.fgR;
+        fgRgba[b + 1] = resolved.fgG;
+        fgRgba[b + 2] = resolved.fgB;
+        fgRgba[b + 3] = resolved.fgA;
+      }
     }
 
     return { cols, rows, glyphs, fgRgba, bgRgba };
@@ -606,7 +619,7 @@ export class AsciiEngine {
    * and restores live state cleanly.
    */
   public async renderFrameAtTime(
-    timestampMs: number,
+    timestampMs?: number,
     options: ExportRenderOptions = {}
   ): Promise<ImageBitmap | Blob> {
     const scale = Math.max(1, options.scale ?? 1);
@@ -626,26 +639,41 @@ export class AsciiEngine {
     const video = this.media.getVideoElement();
     const prevVideoTime = video ? video.currentTime : 0;
     const wasVideoPlaying = video ? !video.paused && !video.ended : false;
+    let exportDpr = prevDpr;
 
     try {
       if (video && wasVideoPlaying) {
         video.pause();
       }
 
-      if (this.sourceKind === 'media' && video) {
+      if (this.sourceKind === 'media' && video && timestampMs !== undefined) {
         await this.seekVideoDeterministically(video, timestampMs / 1000);
       }
 
       if (scale !== 1) {
-        const exportDpr = prevDpr * scale;
-        this.dpr = exportDpr;
-        this.atlas.updateTypography(prevFontPx, exportDpr);
-        this.renderer.resize(prevCssW * exportDpr, prevCssH * exportDpr);
+        const [maxRenderW, maxRenderH] = this.renderer.getMaxRenderTargetDims();
+        const maxViewportDpr = Math.min(
+          maxRenderW / Math.max(1, prevCssW),
+          maxRenderH / Math.max(1, prevCssH)
+        );
+        const maxAtlasDpr = this.atlas.getMaxSafeDpr(prevFontPx);
+        exportDpr = Math.max(
+          prevDpr,
+          Math.min(prevDpr * scale, maxViewportDpr, maxAtlasDpr)
+        );
+
+        if (exportDpr !== prevDpr) {
+          this.dpr = exportDpr;
+          this.atlas.updateTypography(prevFontPx, exportDpr);
+          this.renderer.resize(prevCssW * exportDpr, prevCssH * exportDpr);
+        }
       }
 
       const prevElapsed = this.elapsedGenSec;
-      this.elapsedGenSec = Math.max(0, timestampMs / 1000);
-      this.renderStep(timestampMs, 0, true);
+      if (timestampMs !== undefined) {
+        this.elapsedGenSec = Math.max(0, timestampMs / 1000);
+      }
+      this.renderStep(timestampMs ?? performance.now(), 0, true);
       this.elapsedGenSec = prevElapsed;
 
       if (outputKind === 'imageBitmap') {
@@ -663,13 +691,13 @@ export class AsciiEngine {
         );
       });
     } finally {
-      if (scale !== 1) {
+      if (exportDpr !== prevDpr) {
         this.dpr = prevDpr;
         this.atlas.updateTypography(prevFontPx, prevDpr);
         this.renderer.resize(prevCssW * prevDpr, prevCssH * prevDpr);
       }
 
-      if (video && this.sourceKind === 'media') {
+      if (video && this.sourceKind === 'media' && timestampMs !== undefined) {
         await this.seekVideoDeterministically(video, prevVideoTime);
         if (wasVideoPlaying) {
           void video.play().catch(() => {});
@@ -799,7 +827,7 @@ export class AsciiEngine {
     const viewH = this.canvas.height;
     const { cols, rows } = this.computeGridDims();
 
-    if (cols !== this.lastCols || rows !== this.lastRows) {
+    if (!this.exportHold && (cols !== this.lastCols || rows !== this.lastRows)) {
       this.lastCols = cols;
       this.lastRows = rows;
       this.workerSim?.resize(cols, rows);
@@ -823,14 +851,17 @@ export class AsciiEngine {
           force
         );
         if (!sample) return false;
-        const gradedRgba = this.applyGlobalGradingToRgba(sample.rgba);
+        const { rgba: gradedRgba, params: effectiveParams } = this.prepareRealtimePassInput(
+          this.activeRealtimePlugin,
+          sample.rgba
+        );
         cellField = this.activeRealtimePlugin.process({
           cols: sample.cols,
           rows: sample.rows,
           rgba: gradedRgba,
           subSampleWidth: sample.sampleW,
           subSampleHeight: sample.sampleH,
-          params: this.realtimeParams,
+          params: effectiveParams,
           grading: this.grading,
         });
       } else {
@@ -864,7 +895,7 @@ export class AsciiEngine {
             rampChars: this.rampChars,
             allowDirectional: Boolean(this.activePlugin.supportsDirectionalGlyphs),
             directionalMinLum: DIRECTIONAL_MIN_LUMINANCE,
-            invertGlyph: this.grading.invert,
+            invertGlyph: false,
             colorMode: this.palette.colorMode,
             fgRgba: this.palette.fgRgba,
             bgRgba: this.palette.bgRgba,
@@ -928,10 +959,9 @@ export class AsciiEngine {
         (this.grading.edgeEmphasis > 0.001 || !!this.activeRealtimePlugin?.supportsDirectionalGlyphs)) ||
       (this.sourceKind === 'generative' && !!this.activePlugin?.supportsDirectionalGlyphs);
     const edgeThresh = this.grading.edgeThreshold;
-    const invertFlag = this.grading.invert ? CELL_FLAG_INVERT_GLYPH : 0;
 
     let ch: string;
-    let flags = invertFlag;
+    let flags = 0;
 
     if (glyphs && glyphs[idx] !== undefined) {
       ch = glyphs[idx] ?? ' ';
@@ -1041,28 +1071,41 @@ export class AsciiEngine {
     }
 
     if (plugin.executionMode === 'worker-grid') {
-      if (this.rdWorkerBridge && !this.exportHold) {
-        const stepDt = 1 / Math.max(1, plugin.fixedTimestepHz ?? 60);
-        this.rdWorkerBridge.requestStep(stepDt, this.generativeParams);
-        const workerLatest = this.rdWorkerBridge.getLatestField();
-        if (workerLatest && workerLatest.length >= cellCount * 4) {
-          return {
-            cols,
-            rows,
-            field: this.applyGlobalGradingToField(workerLatest.subarray(0, cellCount * 4), cellCount),
-          };
+      if (this.rdWorkerBridge) {
+        if (!this.exportHold) {
+          const stepDt = 1 / Math.max(1, plugin.fixedTimestepHz ?? 60);
+          this.rdWorkerBridge.requestStep(stepDt, this.generativeParams);
+        }
+        const workerMeta = this.rdWorkerBridge.getLatestFrameMeta();
+        if (workerMeta) {
+          const workerCellCount = workerMeta.cols * workerMeta.rows;
+          if (
+            workerMeta.field.length >= workerCellCount * 4 &&
+            (this.exportHold || (workerMeta.cols === cols && workerMeta.rows === rows))
+          ) {
+            return {
+              cols: workerMeta.cols,
+              rows: workerMeta.rows,
+              field: this.applyGlobalGradingToField(
+                workerMeta.field.subarray(0, workerCellCount * 4),
+                workerCellCount
+              ),
+            };
+          }
         }
       }
       if (!this.workerSim) {
         this.workerSim = plugin.createSimulation(cols, rows, this.simSeed);
       }
-      const stepDt = 1 / Math.max(1, plugin.fixedTimestepHz ?? 60);
-      this.simAccumulatorSec += dtSec;
-      let subSteps = 0;
-      while (this.simAccumulatorSec >= stepDt && subSteps < 4) {
-        this.workerSim.step(stepDt, this.generativeParams);
-        this.simAccumulatorSec -= stepDt;
-        subSteps += 1;
+      if (!this.exportHold) {
+        const stepDt = 1 / Math.max(1, plugin.fixedTimestepHz ?? 60);
+        this.simAccumulatorSec += dtSec;
+        let subSteps = 0;
+        while (this.simAccumulatorSec >= stepDt && subSteps < 4) {
+          this.workerSim.step(stepDt, this.generativeParams);
+          this.simAccumulatorSec -= stepDt;
+          subSteps += 1;
+        }
       }
       this.workerSim.writeCellField(this.workerFieldBuf.subarray(0, cellCount * 4));
       return {
@@ -1098,6 +1141,7 @@ export class AsciiEngine {
     const t = this.elapsedGenSec;
     const isFlow = plugin.id === 'simplex-flow-field';
     const isHarmonic = plugin.id === 'harmonic-interference';
+    const isAudio = plugin.id === 'audio-spectral';
 
     for (let r = 0; r < rows; r += 1) {
       const ny = (r + 0.5) / Math.max(1, rows) - 0.5;
@@ -1108,7 +1152,16 @@ export class AsciiEngine {
         let angle = 0;
         let pal = 0;
 
-        if (isHarmonic) {
+        if (isAudio) {
+          const symX = Math.abs(nx * 2);
+          const bandIdx = Math.min(3, Math.floor(symX * 4));
+          const liveBand = this.audioBands[bandIdx] ?? 0;
+          const synth = 0.35 + 0.25 * Math.sin(t * (2.2 + bandIdx) + symX * 5);
+          const level = Math.min(1, liveBand > 0.01 ? liveBand * 1.4 : synth);
+          const distFromBottom = 1 - (r + 0.5) / Math.max(1, rows);
+          lum = distFromBottom <= level ? 0.9 : 0.08 * Math.max(0, 1 - Math.hypot(nx, ny));
+          pal = (symX * 0.55 + t * 0.08) % 1;
+        } else if (isHarmonic) {
           const d1 = Math.hypot(nx - 0.2 * Math.sin(t * 0.6), ny - 0.2 * Math.cos(t * 0.5));
           const d2 = Math.hypot(nx + 0.2 * Math.cos(t * 0.4), ny + 0.2 * Math.sin(t * 0.7));
           const wave = 0.5 * (Math.sin(d1 * 18 - t * 2.4) + Math.sin(d2 * 18 - t * 2.1));
@@ -1181,7 +1234,7 @@ export class AsciiEngine {
     runner.uboF32[20] = this.grading.brightness;
     runner.uboF32[21] = this.grading.contrast;
     runner.uboF32[22] = this.grading.gamma;
-    runner.uboF32[23] = 0;
+    runner.uboF32[23] = this.grading.invert ? 1 : 0;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, dstFbo);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
@@ -1497,14 +1550,69 @@ void main() {
     gl.deleteTexture(runner.texColorB);
   }
 
-  private applyGlobalGradingToRgba(src: Uint8ClampedArray): Uint8ClampedArray {
-    const { brightness, contrast, gamma, autoLevels, autoLevelsLowPct, autoLevelsHighPct } =
-      this.grading;
+  private prepareRealtimePassInput(
+    plugin: RealtimeStylePlugin,
+    srcRgba: Uint8ClampedArray
+  ): {
+    readonly rgba: Uint8ClampedArray;
+    readonly params: Readonly<Record<string, UniformValue>>;
+  } {
+    let hasContrast = false;
+    let hasAutoLevels = false;
+    let hasInvert = false;
+    for (const control of plugin.uniformSchema) {
+      if (control.id === 'contrast') hasContrast = true;
+      else if (control.id === 'autoLevels') hasAutoLevels = true;
+      else if (control.id === 'invert') hasInvert = true;
+    }
+
+    const rgba = this.applyGlobalGradingToRgba(srcRgba, {
+      skipContrast: hasContrast,
+      skipAutoLevels: hasAutoLevels,
+      skipInvert: hasInvert,
+    });
+
+    if (!hasContrast && !hasAutoLevels && !hasInvert) {
+      return { rgba, params: this.realtimeParams };
+    }
+
+    const effectiveParams: Record<string, UniformValue> = { ...this.realtimeParams };
+    if (hasContrast && Math.abs(this.grading.contrast) > 1e-4) {
+      const base =
+        typeof effectiveParams.contrast === 'number' ? effectiveParams.contrast : 0;
+      effectiveParams.contrast = Math.max(-0.95, Math.min(0.95, base + this.grading.contrast));
+    }
+    if (hasAutoLevels && this.grading.autoLevels) {
+      effectiveParams.autoLevels = true;
+    }
+    if (hasInvert && this.grading.invert) {
+      effectiveParams.invert = !Boolean(effectiveParams.invert);
+    }
+
+    return { rgba, params: effectiveParams };
+  }
+
+  private applyGlobalGradingToRgba(
+    src: Uint8ClampedArray,
+    options: {
+      readonly skipContrast?: boolean;
+      readonly skipAutoLevels?: boolean;
+      readonly skipInvert?: boolean;
+    } = {}
+  ): Uint8ClampedArray {
+    const brightness = this.grading.brightness;
+    const contrast = options.skipContrast ? 0 : this.grading.contrast;
+    const gamma = this.grading.gamma;
+    const autoLevels = options.skipAutoLevels ? false : this.grading.autoLevels;
+    const invert = options.skipInvert ? false : this.grading.invert;
+    const { autoLevelsLowPct, autoLevelsHighPct } = this.grading;
+
     const hasGrade =
       Math.abs(brightness) > 1e-4 ||
       Math.abs(contrast) > 1e-4 ||
       Math.abs(gamma - 1) > 1e-4 ||
-      autoLevels;
+      autoLevels ||
+      invert;
     if (!hasGrade) return src;
 
     if (this.gradedRgbaScratch.length < src.length) {
@@ -1536,9 +1644,15 @@ void main() {
         b = Math.pow(b / 255, invGamma) * 255;
       }
 
-      const rByte = r < 0 ? 0 : r > 255 ? 255 : Math.round(r);
-      const gByte = g < 0 ? 0 : g > 255 ? 255 : Math.round(g);
-      const bByte = b < 0 ? 0 : b > 255 ? 255 : Math.round(b);
+      let rByte = r < 0 ? 0 : r > 255 ? 255 : Math.round(r);
+      let gByte = g < 0 ? 0 : g > 255 ? 255 : Math.round(g);
+      let bByte = b < 0 ? 0 : b > 255 ? 255 : Math.round(b);
+
+      if (invert) {
+        rByte = 255 - rByte;
+        gByte = 255 - gByte;
+        bByte = 255 - bByte;
+      }
 
       dst[p4] = rByte;
       dst[p4 + 1] = gByte;
@@ -1579,11 +1693,12 @@ void main() {
   }
 
   private applyGlobalGradingToField(src: Float32Array, cellCount: number): Float32Array {
-    const { brightness, contrast, gamma } = this.grading;
+    const { brightness, contrast, gamma, invert } = this.grading;
     const hasGrade =
       Math.abs(brightness) > 1e-4 ||
       Math.abs(contrast) > 1e-4 ||
-      Math.abs(gamma - 1) > 1e-4;
+      Math.abs(gamma - 1) > 1e-4 ||
+      invert;
     if (!hasGrade) return src;
 
     const needed = cellCount * 4;
@@ -1605,7 +1720,11 @@ void main() {
       if (applyGamma) {
         y = Math.pow(y, invGamma);
       }
-      dst[base] = y < 0 ? 0 : y > 1 ? 1 : y;
+      y = y < 0 ? 0 : y > 1 ? 1 : y;
+      if (invert) {
+        y = 1 - y;
+      }
+      dst[base] = y;
     }
 
     return dst;
@@ -1666,7 +1785,7 @@ void main() {
       sourceKind: this.sourceKind,
       activeStyleId,
       activeGenerativeId: this.activePlugin?.id ?? null,
-      backendTier: this.renderer.isUsingFallback2d() || this.renderer.isContextLost()
+      backendTier: this.renderer.isUsingFallback2d()
         ? 'canvas2d-fallback'
         : 'webgl2-instanced',
       isPlaying: this.isPlaying,
@@ -1674,6 +1793,7 @@ void main() {
       isVideoOrWebcam: this.media.isVideoOrWebcam(),
       hasMediaInput: this.media.hasInput(),
       isContextLost: !this.renderer.canRender(),
+      mediaRevision: this.mediaRevision,
       fps: this.currentFps,
       cols,
       rows,

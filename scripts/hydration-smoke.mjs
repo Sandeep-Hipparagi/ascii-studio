@@ -1,0 +1,385 @@
+#!/usr/bin/env node
+
+/**
+ * Header-faithful static export & hydration smoke test for ASCII Studio.
+ * Serves `out/` with the exact security headers declared in `vercel.json`,
+ * verifies static routes/assets, and drives headless Chromium/Edge via CDP
+ * to assert `<canvas>` mount and zero console, page, or CSP errors.
+ */
+
+import { spawn } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const OUT_DIR = path.join(ROOT_DIR, 'out');
+const VERCEL_JSON_PATH = path.join(ROOT_DIR, 'vercel.json');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+async function loadVercelHeaders() {
+  const raw = await fs.readFile(VERCEL_JSON_PATH, 'utf8');
+  const parsed = JSON.parse(raw);
+  const rules = Array.isArray(parsed.headers) ? parsed.headers : [];
+  const globalRule = rules.find((r) => r.source === '/(.*)');
+  const staticRule = rules.find((r) => r.source === '/_next/static/(.*)');
+  return {
+    globalHeaders: globalRule?.headers ?? [],
+    staticHeaders: staticRule?.headers ?? [],
+  };
+}
+
+async function resolveStaticFile(urlPathname) {
+  const safePath = decodeURIComponent(urlPathname.split('?')[0] ?? '/');
+  const normalized = path.posix.normalize(safePath);
+  if (normalized.includes('..')) return null;
+
+  const rel = normalized === '/' ? 'index.html' : normalized.replace(/^\/+/, '');
+  const candidates = [
+    path.join(OUT_DIR, rel),
+    path.join(OUT_DIR, `${rel}.html`),
+    path.join(OUT_DIR, rel, 'index.html'),
+  ];
+
+  for (const candidate of candidates) {
+    if (!candidate.startsWith(OUT_DIR)) continue;
+    try {
+      const stat = await fs.stat(candidate);
+      if (stat.isFile()) return candidate;
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
+}
+
+function findBrowserExecutable() {
+  const envBin = process.env.CHROME_BIN || process.env.CHROMIUM_BIN;
+  const candidates = [
+    envBin,
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ].filter(Boolean);
+
+  return candidates;
+}
+
+async function resolveExistingBrowser() {
+  for (const bin of findBrowserExecutable()) {
+    try {
+      await fs.access(bin);
+      return bin;
+    } catch {
+      // Try next binary
+    }
+  }
+  return null;
+}
+
+function createCdpClient(wsUrl) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    let seq = 0;
+    const pending = new Map();
+    const eventHandlers = new Map();
+
+    ws.onopen = () => {
+      resolve({
+        send(method, params = {}) {
+          const id = ++seq;
+          ws.send(JSON.stringify({ id, method, params }));
+          return new Promise((res, rej) => {
+            pending.set(id, { res, rej });
+          });
+        },
+        on(method, handler) {
+          const list = eventHandlers.get(method) ?? [];
+          list.push(handler);
+          eventHandlers.set(method, list);
+        },
+        close() {
+          ws.close();
+        },
+      });
+    };
+
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (typeof msg.id === 'number') {
+        const entry = pending.get(msg.id);
+        if (entry) {
+          pending.delete(msg.id);
+          if (msg.error) entry.rej(new Error(msg.error.message));
+          else entry.res(msg.result);
+        }
+      } else if (msg.method) {
+        const list = eventHandlers.get(msg.method) ?? [];
+        for (const fn of list) fn(msg.params);
+      }
+    };
+
+    ws.onerror = (err) => reject(err);
+  });
+}
+
+async function launchBrowserAndWaitWs(browserBin, userDataDir) {
+  const args = [
+    '--headless=new',
+    '--disable-gpu-sandbox',
+    '--no-sandbox',
+    '--disable-dev-shm-usage',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${userDataDir}`,
+    'about:blank',
+  ];
+
+  const proc = spawn(browserBin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  const devToolsUrl = await new Promise((resolve, reject) => {
+    let stderrBuf = '';
+    const timeout = setTimeout(() => {
+      reject(new Error(`Timed out waiting for headless browser DevTools endpoint.\n${stderrBuf}`));
+    }, 15_000);
+
+    proc.stderr.on('data', (chunk) => {
+      stderrBuf += chunk.toString('utf8');
+      const match = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (match) {
+        clearTimeout(timeout);
+        resolve(match[1]);
+      }
+    });
+
+    proc.on('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Headless browser exited prematurely with code ${code}.\n${stderrBuf}`));
+    });
+  });
+
+  const browserWs = await createCdpClient(devToolsUrl);
+  const targets = await browserWs.send('Target.getTargets');
+  const pageTarget = targets.targetInfos.find((t) => t.type === 'page') ?? targets.targetInfos[0];
+  if (!pageTarget) {
+    throw new Error('No page target available in headless browser.');
+  }
+  const baseHttp = devToolsUrl.replace(/^ws:/, 'http:').replace(/\/devtools\/browser\/.*$/, '');
+  const listRes = await fetch(`${baseHttp}/json/list`);
+  const pages = await listRes.json();
+  const pageWsUrl = pages.find((p) => p.type === 'page')?.webSocketDebuggerUrl;
+  if (!pageWsUrl) {
+    throw new Error('Failed to locate page WebSocket debugger URL.');
+  }
+
+  const pageCdp = await createCdpClient(pageWsUrl);
+  return {
+    proc,
+    closeAll() {
+      pageCdp.close();
+      browserWs.close();
+      proc.kill();
+    },
+    pageCdp,
+  };
+}
+
+async function runBrowserChecks(browserBin, baseUrl) {
+  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ascii-studio-smoke-'));
+  let session = null;
+
+  try {
+    session = await launchBrowserAndWaitWs(browserBin, userDataDir);
+    const { pageCdp } = session;
+
+    const consoleErrors = [];
+    const pageExceptions = [];
+
+    await pageCdp.send('Runtime.enable');
+    await pageCdp.send('Page.enable');
+    await pageCdp.send('Log.enable');
+
+    pageCdp.on('Runtime.consoleAPICalled', (params) => {
+      if (params.type === 'error') {
+        const text = (params.args ?? []).map((a) => a.value ?? a.description ?? '').join(' ');
+        consoleErrors.push(text);
+      }
+    });
+
+    pageCdp.on('Runtime.exceptionThrown', (params) => {
+      pageExceptions.push(params.exceptionDetails?.text ?? 'Uncaught exception');
+    });
+
+    pageCdp.on('Log.entryAdded', (params) => {
+      const entry = params.entry;
+      if (entry?.level === 'error') {
+        consoleErrors.push(`[${entry.source}] ${entry.text}`);
+      }
+    });
+
+    await pageCdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `
+        window.__cspViolations = [];
+        window.addEventListener('securitypolicyviolation', (e) => {
+          window.__cspViolations.push({
+            directive: e.violatedDirective,
+            blockedURI: e.blockedURI,
+          });
+        });
+      `,
+    });
+
+    for (const route of ['/', '/?style=sobel-edge', '/styles']) {
+      consoleErrors.length = 0;
+      pageExceptions.length = 0;
+
+      await pageCdp.send('Page.navigate', { url: `${baseUrl}${route}` });
+
+      const deadline = Date.now() + 10_000;
+      let probe = null;
+      while (Date.now() < deadline) {
+        const evalRes = await pageCdp.send('Runtime.evaluate', {
+          expression: `(() => {
+            const canvas = document.querySelector('canvas');
+            const rect = canvas ? canvas.getBoundingClientRect() : null;
+            return {
+              readyState: document.readyState,
+              hasCanvas: Boolean(canvas),
+              canvasW: rect ? Math.round(rect.width) : 0,
+              canvasH: rect ? Math.round(rect.height) : 0,
+              cspViolations: window.__cspViolations || [],
+              bodyTextLen: (document.body?.innerText || '').trim().length,
+            };
+          })()`,
+          returnByValue: true,
+        });
+        probe = evalRes.result?.value;
+        if (probe?.readyState === 'complete' && probe.hasCanvas && probe.canvasW > 0 && probe.canvasH > 0) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+
+      if (!probe?.hasCanvas || probe.canvasW <= 0 || probe.canvasH <= 0) {
+        throw new Error(`Route ${route} failed to mount visible <canvas>: ${JSON.stringify(probe)}`);
+      }
+      if ((probe.cspViolations ?? []).length > 0) {
+        throw new Error(`Route ${route} triggered CSP violations: ${JSON.stringify(probe.cspViolations)}`);
+      }
+      if (pageExceptions.length > 0) {
+        throw new Error(`Route ${route} threw page exceptions: ${pageExceptions.join('; ')}`);
+      }
+      if (consoleErrors.length > 0) {
+        throw new Error(`Route ${route} logged console errors: ${consoleErrors.join('; ')}`);
+      }
+
+      console.log(
+        `  [browser] ${route} -> canvas ${probe.canvasW}x${probe.canvasH}, 0 console errors, 0 CSP violations`
+      );
+    }
+  } finally {
+    session?.closeAll();
+    await fs.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function run() {
+  try {
+    await fs.access(OUT_DIR);
+  } catch {
+    console.error('Missing `out/` directory. Run `npm run build` before `npm run smoke`.');
+    process.exit(1);
+  }
+
+  const { globalHeaders, staticHeaders } = await loadVercelHeaders();
+
+  const server = http.createServer(async (req, res) => {
+    const urlPath = req.url ?? '/';
+    const filePath = await resolveStaticFile(urlPath);
+    if (!filePath) {
+      res.statusCode = 404;
+      res.end('Not found');
+      return;
+    }
+
+    for (const h of globalHeaders) {
+      res.setHeader(h.key, h.value);
+    }
+    if (urlPath.startsWith('/_next/static/')) {
+      for (const h of staticHeaders) {
+        res.setHeader(h.key, h.value);
+      }
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+    res.setHeader('Content-Type', MIME_TYPES[ext] ?? 'application/octet-stream');
+    const data = await fs.readFile(filePath);
+    res.statusCode = 200;
+    res.end(data);
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    const requiredRoutes = [
+      '/',
+      '/styles',
+      '/icon.svg',
+      '/samples/golden-lotus.jpg',
+      '/samples/luminous-butterfly.jpg',
+      '/samples/prism-flower.jpg',
+      '/samples/cosmic-bloom.jpg',
+    ];
+
+    for (const route of requiredRoutes) {
+      const resp = await fetch(`${baseUrl}${route}`);
+      if (resp.status !== 200) {
+        throw new Error(`Expected 200 for ${route}, received ${resp.status}`);
+      }
+      const csp = resp.headers.get('content-security-policy');
+      const coop = resp.headers.get('cross-origin-opener-policy');
+      const coep = resp.headers.get('cross-origin-embedder-policy');
+      if (!csp || !coop || !coep) {
+        throw new Error(`Missing vercel.json security headers on ${route}`);
+      }
+    }
+    console.log(`  [http] Verified ${requiredRoutes.length} routes/assets with vercel.json security headers`);
+
+    const browserBin = await resolveExistingBrowser();
+    if (browserBin) {
+      await runBrowserChecks(browserBin, baseUrl);
+    } else if (process.env.CI) {
+      throw new Error('No headless Chromium/Chrome binary found in CI environment.');
+    } else {
+      console.log('  [browser] Skipped headless browser launch (no local Chrome/Edge binary found)');
+    }
+  } finally {
+    server.close();
+  }
+}
+
+run().catch((err) => {
+  console.error('Hydration smoke check failed:', err);
+  process.exit(1);
+});

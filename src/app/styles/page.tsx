@@ -164,7 +164,7 @@ export default function StylesGalleryPage() {
                     <span>{cat.label}</span>
                     <span
                       className={`font-mono text-[10px] tabular-nums ${
-                        isSelected ? 'text-zinc-700' : 'text-zinc-500'
+                        isSelected ? 'text-zinc-700' : 'text-[var(--text-muted)]'
                       }`}
                     >
                       {count}
@@ -229,7 +229,7 @@ export default function StylesGalleryPage() {
         </section>
 
         {/* Quiet Hardware Footer */}
-        <footer className="flex flex-col items-start justify-between gap-3 border-t border-[var(--border-subtle)] px-4 py-5 text-xs text-zinc-500 sm:flex-row sm:items-center sm:px-8">
+        <footer className="flex flex-col items-start justify-between gap-3 border-t border-[var(--border-subtle)] px-4 py-5 text-xs text-[var(--text-muted)] sm:flex-row sm:items-center sm:px-8">
           <span className="font-mono text-[11px]">
             ASCII Studio · 100% Client-Side WebGL2 Instanced &amp; Web Worker Engine
           </span>

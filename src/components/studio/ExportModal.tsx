@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X, Copy, Check, Download, FileText, Code2, Film } from 'lucide-react';
 
 import type { AsciiEngineSnapshot } from '../../engine/core/types';
@@ -109,6 +109,10 @@ function triggerDownload(blobOrText: Blob | string, filename: string, mime: stri
 }
 
 export function ExportModal({ isOpen, onClose, snapshot, onExport }: ExportModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const recordingAbortRef = useRef<AbortController | null>(null);
+
   const [tab, setTab] = useState<ExportTab>('text');
   const [textKind, setTextKind] = useState<'txt' | 'ans'>('txt');
   const [textPreview, setTextPreview] = useState('');
@@ -120,6 +124,12 @@ export function ExportModal({ isOpen, onClose, snapshot, onExport }: ExportModal
   const [recordingProgress, setRecordingProgress] = useState<number | null>(null);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleClose = useCallback(() => {
+    recordingAbortRef.current?.abort();
+    recordingAbortRef.current = null;
+    onClose();
+  }, [onClose]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -146,13 +156,73 @@ export function ExportModal({ isOpen, onClose, snapshot, onExport }: ExportModal
   }, [isOpen, onExport, tab, textKind]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      recordingAbortRef.current?.abort();
+      recordingAbortRef.current = null;
+      return;
+    }
+
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const dialog = dialogRef.current;
+    const focusTimer = requestAnimationFrame(() => {
+      if (!dialog) return;
+      const firstFocusable = dialog.querySelector<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      (firstFocusable ?? dialog).focus();
+    });
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleClose();
+        return;
+      }
+
+      if (e.key === 'Tab' && dialog) {
+        const focusables = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null);
+
+        if (focusables.length === 0) {
+          e.preventDefault();
+          dialog.focus();
+          return;
+        }
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+
+        if (e.shiftKey) {
+          if (active === first || !dialog.contains(active)) {
+            e.preventDefault();
+            last?.focus();
+          }
+        } else if (active === last || !dialog.contains(active)) {
+          e.preventDefault();
+          first?.focus();
+        }
+      }
     };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+    return () => {
+      cancelAnimationFrame(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      recordingAbortRef.current?.abort();
+      recordingAbortRef.current = null;
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && prev.isConnected) {
+        prev.focus();
+      }
+    };
+  }, [handleClose, isOpen]);
 
   const svgBytes = useMemo(() => new Blob([svgContent]).size, [svgContent]);
   const svgPreviewDataUri = useMemo(
@@ -208,14 +278,17 @@ export function ExportModal({ isOpen, onClose, snapshot, onExport }: ExportModal
   const handleVideoDownload = async () => {
     setErrorMsg(null);
     setRecordingProgress(0);
+    const controller = new AbortController();
+    recordingAbortRef.current = controller;
     try {
       const res = await onExport({
         format: 'video',
         durationMs: videoDurationSec * 1000,
         fps: 30,
         onProgress: (p) => setRecordingProgress(p),
+        signal: controller.signal,
       });
-      if (res.format === 'video') {
+      if (!controller.signal.aborted && res.format === 'video') {
         triggerDownload(
           res.blob,
           `ascii-studio-${videoDurationSec}s.${res.extension}`,
@@ -223,8 +296,14 @@ export function ExportModal({ isOpen, onClose, snapshot, onExport }: ExportModal
         );
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Video recording failed.');
     } finally {
+      if (recordingAbortRef.current === controller) {
+        recordingAbortRef.current = null;
+      }
       setRecordingProgress(null);
     }
   };
@@ -233,25 +312,38 @@ export function ExportModal({ isOpen, onClose, snapshot, onExport }: ExportModal
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Export ASCII Studio Artwork"
+      aria-labelledby="export-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
     >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 text-zinc-100 shadow-2xl">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 text-zinc-100 shadow-2xl focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
-          <h2 className="text-sm font-semibold">Export Artwork</h2>
+          <h2 id="export-modal-title" className="text-sm font-semibold">
+            Export Artwork
+          </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Close export modal"
-            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="flex border-b border-zinc-800 px-5 gap-2 text-xs">
+        <div
+          role="tablist"
+          aria-label="Export formats"
+          className="flex border-b border-zinc-800 px-5 gap-2 text-xs"
+        >
           {(
             [
               { id: 'text', label: 'Text / ANSI', Icon: FileText },
@@ -262,8 +354,10 @@ export function ExportModal({ isOpen, onClose, snapshot, onExport }: ExportModal
             <button
               key={id}
               type="button"
+              role="tab"
+              aria-selected={tab === id}
               onClick={() => setTab(id)}
-              className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 font-medium transition ${
+              className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
                 tab === id
                   ? 'border-emerald-400 text-white'
                   : 'border-transparent text-zinc-400 hover:text-zinc-200'
@@ -276,7 +370,7 @@ export function ExportModal({ isOpen, onClose, snapshot, onExport }: ExportModal
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div role="tabpanel" className="flex-1 overflow-y-auto p-5 space-y-4">
           {errorMsg && (
             <div className="rounded-lg border border-red-500/40 bg-red-950/60 px-3 py-2 text-xs text-red-200">
               {errorMsg}

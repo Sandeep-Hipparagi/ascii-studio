@@ -20,6 +20,8 @@ export { GRAY_SCOTT_PRESETS, GrayScottSimulation } from './workers/grayScottKern
 export class ReactionDiffusionWorkerBridge {
   private worker: Worker | null = null;
   private latestFrame: Float32Array | null = null;
+  private latestCols = 0;
+  private latestRows = 0;
   private recycledBuffer: ArrayBuffer | null = null;
   private pendingStep = false;
 
@@ -38,6 +40,8 @@ export class ReactionDiffusionWorkerBridge {
           if (this.latestFrame && this.latestFrame.buffer !== msg.buffer) {
             this.recycledBuffer = this.latestFrame.buffer as ArrayBuffer;
           }
+          this.latestCols = msg.cols;
+          this.latestRows = msg.rows;
           this.latestFrame = new Float32Array(msg.buffer, 0, msg.cols * msg.rows * 4);
         }
       };
@@ -80,10 +84,25 @@ export class ReactionDiffusionWorkerBridge {
     return this.latestFrame;
   }
 
+  public getLatestFrameMeta(): {
+    readonly field: Float32Array;
+    readonly cols: number;
+    readonly rows: number;
+  } | null {
+    if (!this.latestFrame || this.latestCols <= 0 || this.latestRows <= 0) return null;
+    return {
+      field: this.latestFrame,
+      cols: this.latestCols,
+      rows: this.latestRows,
+    };
+  }
+
   public dispose(): void {
     this.worker?.terminate();
     this.worker = null;
     this.latestFrame = null;
+    this.latestCols = 0;
+    this.latestRows = 0;
     this.recycledBuffer = null;
   }
 

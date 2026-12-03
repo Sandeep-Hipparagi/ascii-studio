@@ -26,9 +26,31 @@ interface SharedPreviewHost {
 }
 
 let previewHost: SharedPreviewHost | null = null;
+let previewDisposeTimer: ReturnType<typeof setTimeout> | null = null;
+let activeAnimatorCanvas: HTMLCanvasElement | null = null;
+
+function cancelPreviewDisposeTimer(): void {
+  if (previewDisposeTimer !== null) {
+    clearTimeout(previewDisposeTimer);
+    previewDisposeTimer = null;
+  }
+}
+
+function schedulePreviewDisposeIfIdle(): void {
+  cancelPreviewDisposeTimer();
+  previewDisposeTimer = setTimeout(() => {
+    previewDisposeTimer = null;
+    if (observedElements.size === 0 && previewHost) {
+      previewHost.engine.dispose();
+      previewHost = null;
+      activeAnimatorCanvas = null;
+    }
+  }, 500);
+}
 
 function getSharedPreviewHost(): SharedPreviewHost | null {
   if (typeof document === 'undefined') return null;
+  cancelPreviewDisposeTimer();
   if (previewHost) return previewHost;
 
   const offscreenCanvas = document.createElement('canvas');
@@ -171,6 +193,7 @@ function observeVisibility(el: Element, cb: VisibilityCallback): () => void {
     );
   }
 
+  cancelPreviewDisposeTimer();
   observedElements.set(el, cb);
   sharedObserver.observe(el);
 
@@ -180,6 +203,7 @@ function observeVisibility(el: Element, cb: VisibilityCallback): () => void {
     if (observedElements.size === 0 && sharedObserver) {
       sharedObserver.disconnect();
       sharedObserver = null;
+      schedulePreviewDisposeIfIdle();
     }
   };
 }
@@ -294,11 +318,16 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
     const canvas = asciiCanvasRef.current;
     if (!canvas) return;
 
+    activeAnimatorCanvas = canvas;
     let rafId = 0;
     let lastTimeMs = performance.now();
     let elapsedSec = 1.6;
 
     const tick = (nowMs: number): void => {
+      if (activeAnimatorCanvas !== canvas) {
+        rafId = 0;
+        return;
+      }
       const dtMs = nowMs - lastTimeMs;
       if (dtMs >= 32) {
         const dtSec = Math.min(0.08, dtMs / 1000);
@@ -312,6 +341,9 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
     rafId = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(rafId);
+      if (activeAnimatorCanvas === canvas) {
+        activeAnimatorCanvas = null;
+      }
       if (plugin.executionMode === 'worker-grid' && previewHost) {
         const classic = getStyleById('classic-density');
         if (classic) {
@@ -319,6 +351,7 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
           previewHost.engine.setStylePlugin(classic);
           previewHost.engine.setPlaying(false);
           previewHost.loadedPluginId = classic.id;
+          previewHost.loadedMediaSource = previewHost.sampleCanvas;
         }
       }
     };

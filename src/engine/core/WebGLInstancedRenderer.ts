@@ -628,6 +628,7 @@ export class WebGLInstancedRenderer {
   private readonly handleContextLost = (event: Event): void => {
     event.preventDefault();
     this.contextLost = true;
+    this.usingFallback2d = false;
     this.program = null;
     this.vao = null;
     this.quadVbo = null;
@@ -638,10 +639,6 @@ export class WebGLInstancedRenderer {
     this.backdropTex = null;
     this.lastRampCacheKey = '';
     this.lastAtlas?.invalidateTexture();
-    if (!this.fallback2d) {
-      this.fallback2d = new Canvas2DRenderer(this.canvas);
-    }
-    this.usingFallback2d = this.fallback2d.hasContext();
     this.callbacks.onContextLost?.();
   };
 
@@ -691,6 +688,23 @@ export class WebGLInstancedRenderer {
 
   public canRender(): boolean {
     return !this.isContextLost() || this.isUsingFallback2d();
+  }
+
+  /**
+   * Returns the maximum safe backing-store dimensions supported by the active
+   * WebGL2 context (minimum of `MAX_VIEWPORT_DIMS` and `MAX_RENDERBUFFER_SIZE`),
+   * or `[4096, 4096]` in Canvas2D fallback / lost state.
+   */
+  public getMaxRenderTargetDims(): readonly [number, number] {
+    const gl = this.gl;
+    if (!gl || this.contextLost) {
+      return [4096, 4096];
+    }
+    const vpDims = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array | number[] | null;
+    const maxRb = (gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number) || 4096;
+    const maxW = Math.min(maxRb, Number(vpDims?.[0] ?? maxRb) || maxRb);
+    const maxH = Math.min(maxRb, Number(vpDims?.[1] ?? maxRb) || maxRb);
+    return [Math.max(1024, maxW), Math.max(1024, maxH)];
   }
 
   public resize(widthPx: number, heightPx: number): void {

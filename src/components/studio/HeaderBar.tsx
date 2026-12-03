@@ -98,7 +98,7 @@ export function HeaderBar({
         <div className="flex items-center gap-2">
           {activeRoute === 'studio' ? (
             <>
-              <span className="hidden font-mono text-[11px] text-zinc-500 xl:inline">
+              <span className="hidden font-mono text-[11px] text-[var(--text-muted)] xl:inline">
                 Space: Play/Pause · 1–9: Styles · ⌘/Ctrl+E: Export
               </span>
               {onToggleSidebar && (

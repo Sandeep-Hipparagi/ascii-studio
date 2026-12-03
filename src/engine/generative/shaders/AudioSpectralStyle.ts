@@ -17,6 +17,7 @@ export const AudioSpectralStyle: GlslFragmentStylePlugin = {
     '4-band Web Audio FFT spectrum combining reactive equalizer columns, sub-bass radial shockwaves, and treble shimmer.',
   defaultRamp: 'classic',
   supportsDirectionalGlyphs: false,
+  supportsAudio: true,
   uniformSchema: [
     {
       id: 'sensitivity',

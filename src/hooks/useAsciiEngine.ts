@@ -51,6 +51,7 @@ export type ExportArtifactRequest =
       readonly durationMs: number;
       readonly fps?: number;
       readonly onProgress?: (progress01: number) => void;
+      readonly signal?: AbortSignal;
     };
 
 export type ExportArtifactResult =
@@ -80,6 +81,7 @@ const SERVER_SNAPSHOT: AsciiEngineSnapshot = {
   isVideoOrWebcam: false,
   hasMediaInput: false,
   isContextLost: false,
+  mediaRevision: 0,
   fps: 0,
   cols: 80,
   rows: 40,
@@ -111,10 +113,12 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<AsciiEngine | null>(null);
   const pendingStyleIdRef = useRef<string | null>(null);
+  const activeStyleIdRef = useRef<string | null>(null);
   const hasCustomMediaRef = useRef(false);
   const sampleRequestSeqRef = useRef(0);
   const audioAnalyzerRef = useRef<AudioAnalyzer | null>(null);
   const objectUrlRef = useRef<string | null>(null);
+  const ownedBitmapRef = useRef<ImageBitmap | null>(null);
   const webcamStreamRef = useRef<MediaStream | null>(null);
   const pointerDownRef = useRef(false);
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -124,6 +128,13 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
     if (objectUrlRef.current) {
       URL.revokeObjectURL(objectUrlRef.current);
       objectUrlRef.current = null;
+    }
+  }, []);
+
+  const closeOwnedBitmap = useCallback(() => {
+    if (ownedBitmapRef.current) {
+      ownedBitmapRef.current.close();
+      ownedBitmapRef.current = null;
     }
   }, []);
 
@@ -154,6 +165,7 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
     const initialPlugin = getStyleById(targetStyleId) ?? getStyleById(initialStyleId);
     engine.setMediaInput(createProceduralSampleCanvas('calibration'));
     if (initialPlugin) {
+      activeStyleIdRef.current = initialPlugin.id;
       engine.setStylePlugin(initialPlugin);
       if (
         initialPlugin.mode === 'realtime' &&
@@ -203,9 +215,10 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
       stopWebcamStream();
       revokeObjectUrl();
       engine.dispose();
+      closeOwnedBitmap();
       engineRef.current = null;
     };
-  }, [initialStyleId, revokeObjectUrl, stopWebcamStream]);
+  }, [closeOwnedBitmap, initialStyleId, revokeObjectUrl, stopWebcamStream]);
 
   const subscribe = useCallback((listener: () => void) => {
     const engine = engineRef.current;
@@ -225,40 +238,62 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
 
   // --- Action Handlers ---
 
-  const setStyle = useCallback((styleId: string) => {
-    const plugin = getStyleById(styleId);
-    if (!plugin) return;
+  const setStyle = useCallback(
+    (styleId: string, options?: { readonly fromUrl?: boolean; readonly syncUrl?: boolean }) => {
+      const plugin = getStyleById(styleId);
+      if (!plugin) return;
 
-    const engine = engineRef.current;
-    if (!engine) {
-      pendingStyleIdRef.current = plugin.id;
-      return;
-    }
+      if (options?.fromUrl && activeStyleIdRef.current === plugin.id) {
+        return;
+      }
 
-    if (plugin.mode === 'realtime' && !engine.getSnapshot().hasMediaInput) {
-      engine.setMediaInput(createProceduralSampleCanvas('calibration'));
-    }
-    engine.setStylePlugin(plugin);
+      const engine = engineRef.current;
+      if (!engine) {
+        pendingStyleIdRef.current = plugin.id;
+        activeStyleIdRef.current = plugin.id;
+        return;
+      }
 
-    if (
-      plugin.mode === 'realtime' &&
-      !hasCustomMediaRef.current &&
-      REALTIME_STYLE_SAMPLE_PATHS[plugin.id]
-    ) {
-      const reqSeq = ++sampleRequestSeqRef.current;
-      void loadStyleSampleImage(plugin.id).then((img) => {
-        if (
-          img &&
-          !hasCustomMediaRef.current &&
-          sampleRequestSeqRef.current === reqSeq &&
-          engineRef.current === engine &&
-          engine.getSnapshot().activeStyleId === plugin.id
-        ) {
-          engine.setMediaInput(img);
+      activeStyleIdRef.current = plugin.id;
+
+      if (
+        options?.syncUrl !== false &&
+        !options?.fromUrl &&
+        typeof window !== 'undefined' &&
+        window.location.pathname === '/'
+      ) {
+        const nextUrl = `/?style=${encodeURIComponent(plugin.id)}`;
+        if (window.location.search !== `?style=${encodeURIComponent(plugin.id)}`) {
+          window.history.replaceState(null, '', nextUrl);
         }
-      });
-    }
-  }, []);
+      }
+
+      if (plugin.mode === 'realtime' && !engine.getSnapshot().hasMediaInput) {
+        engine.setMediaInput(createProceduralSampleCanvas('calibration'));
+      }
+      engine.setStylePlugin(plugin);
+
+      if (
+        plugin.mode === 'realtime' &&
+        !hasCustomMediaRef.current &&
+        REALTIME_STYLE_SAMPLE_PATHS[plugin.id]
+      ) {
+        const reqSeq = ++sampleRequestSeqRef.current;
+        void loadStyleSampleImage(plugin.id).then((img) => {
+          if (
+            img &&
+            !hasCustomMediaRef.current &&
+            sampleRequestSeqRef.current === reqSeq &&
+            engineRef.current === engine &&
+            engine.getSnapshot().activeStyleId === plugin.id
+          ) {
+            engine.setMediaInput(img);
+          }
+        });
+      }
+    },
+    []
+  );
 
   const updateUniform = useCallback((id: string, value: UniformValue) => {
     engineRef.current?.updateUniform(id, value);
@@ -272,8 +307,9 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
       stopWebcamStream();
       revokeObjectUrl();
       engine.setMediaInput(createProceduralSampleCanvas(presetId));
+      closeOwnedBitmap();
     },
-    [revokeObjectUrl, stopWebcamStream]
+    [closeOwnedBitmap, revokeObjectUrl, stopWebcamStream]
   );
 
   const loadMediaFile = useCallback(
@@ -287,65 +323,78 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
         );
       }
 
-      hasCustomMediaRef.current = true;
-      stopWebcamStream();
-      revokeObjectUrl();
-
       const url = URL.createObjectURL(file);
-      objectUrlRef.current = url;
 
-      if (file.type.startsWith('video/')) {
-        const video = document.createElement('video');
-        video.src = url;
-        video.loop = true;
-        video.muted = true;
-        video.playsInline = true;
-        video.preload = 'auto';
+      try {
+        if (file.type.startsWith('video/')) {
+          const video = document.createElement('video');
+          video.src = url;
+          video.loop = true;
+          video.muted = true;
+          video.playsInline = true;
+          video.preload = 'auto';
 
+          await new Promise<void>((resolve, reject) => {
+            video.onloadeddata = () => {
+              if (video.videoWidth > MAX_MEDIA_DIM_PX || video.videoHeight > MAX_MEDIA_DIM_PX) {
+                reject(
+                  new Error(
+                    `Video resolution ${video.videoWidth}×${video.videoHeight} exceeds the ${MAX_MEDIA_DIM_PX}px per-side limit.`
+                  )
+                );
+                return;
+              }
+              resolve();
+            };
+            video.onerror = () => reject(new Error(`Failed to decode video: ${file.name}`));
+          });
+
+          await video.play().catch(() => {});
+          hasCustomMediaRef.current = true;
+          stopWebcamStream();
+          revokeObjectUrl();
+          objectUrlRef.current = url;
+          engine.setMediaInput(video);
+          closeOwnedBitmap();
+          return;
+        }
+
+        const img = new Image();
+        img.src = url;
         await new Promise<void>((resolve, reject) => {
-          video.onloadeddata = () => {
-            if (video.videoWidth > MAX_MEDIA_DIM_PX || video.videoHeight > MAX_MEDIA_DIM_PX) {
-              reject(
-                new Error(
-                  `Video resolution ${video.videoWidth}×${video.videoHeight} exceeds the ${MAX_MEDIA_DIM_PX}px per-side limit.`
-                )
-              );
-              return;
-            }
-            resolve();
-          };
-          video.onerror = () => reject(new Error(`Failed to decode video: ${file.name}`));
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error(`Failed to decode image: ${file.name}`));
         });
 
-        await video.play().catch(() => {});
-        engine.setMediaInput(video);
-        return;
+        // Bounded decode: cap oversized rasters to the 8K per-side ceiling. SVGs
+        // and sources without intrinsic dimensions must skip the resize path —
+        // naturalWidth === 0 would otherwise force an 8192² decode target.
+        const isVector = file.type === 'image/svg+xml';
+        const hasDims = img.naturalWidth > 0 && img.naturalHeight > 0;
+        const oversized =
+          hasDims && (img.naturalWidth > MAX_MEDIA_DIM_PX || img.naturalHeight > MAX_MEDIA_DIM_PX);
+        const bitmap =
+          !isVector && oversized && hasDims
+            ? await createImageBitmap(img, {
+                resizeWidth: Math.min(img.naturalWidth, MAX_MEDIA_DIM_PX),
+                resizeHeight: Math.min(img.naturalHeight, MAX_MEDIA_DIM_PX),
+                resizeQuality: 'medium',
+              })
+            : await createImageBitmap(img);
+
+        hasCustomMediaRef.current = true;
+        stopWebcamStream();
+        revokeObjectUrl();
+        objectUrlRef.current = url;
+        engine.setMediaInput(bitmap);
+        closeOwnedBitmap();
+        ownedBitmapRef.current = bitmap;
+      } catch (err) {
+        URL.revokeObjectURL(url);
+        throw err;
       }
-
-      const img = new Image();
-      img.src = url;
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = () => reject(new Error(`Failed to decode image: ${file.name}`));
-      });
-
-      // Bounded decode: cap oversized rasters to the 8K per-side ceiling. SVGs
-      // and sources without intrinsic dimensions must skip the resize path —
-      // naturalWidth === 0 would otherwise force an 8192² decode target.
-      const isVector = file.type === 'image/svg+xml';
-      const hasDims = img.naturalWidth > 0 && img.naturalHeight > 0;
-      const oversized = hasDims && (img.naturalWidth > MAX_MEDIA_DIM_PX || img.naturalHeight > MAX_MEDIA_DIM_PX);
-      const bitmap =
-        !isVector && oversized && hasDims
-          ? await createImageBitmap(img, {
-              resizeWidth: Math.min(img.naturalWidth, MAX_MEDIA_DIM_PX),
-              resizeHeight: Math.min(img.naturalHeight, MAX_MEDIA_DIM_PX),
-              resizeQuality: 'medium',
-            })
-          : await createImageBitmap(img);
-      engine.setMediaInput(bitmap);
     },
-    [revokeObjectUrl, stopWebcamStream]
+    [closeOwnedBitmap, revokeObjectUrl, stopWebcamStream]
   );
 
   const toggleWebcam = useCallback(async (): Promise<void> => {
@@ -388,7 +437,8 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
     revokeObjectUrl();
     webcamStreamRef.current = stream;
     engine.setMediaInput(stream);
-  }, [revokeObjectUrl, stopWebcamStream]);
+    closeOwnedBitmap();
+  }, [closeOwnedBitmap, revokeObjectUrl, stopWebcamStream]);
 
   const getAudioAnalyzer = useCallback((): AudioAnalyzer => {
     if (!audioAnalyzerRef.current) {
@@ -405,10 +455,22 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
   }, []);
 
   const ensureAudioGenerativeTarget = useCallback((engine: AsciiEngine) => {
-    if (engine.getSnapshot().sourceKind !== 'generative') {
+    const snap = engine.getSnapshot();
+    const active = snap.activeStyleId ? getStyleById(snap.activeStyleId) : undefined;
+    const isAudioCapable =
+      snap.sourceKind === 'generative' &&
+      active !== undefined &&
+      active.mode !== 'realtime' &&
+      Boolean(active.supportsAudio);
+
+    if (!isAudioCapable) {
       const spectral = getStyleById('audio-spectral');
       if (spectral) {
+        activeStyleIdRef.current = spectral.id;
         engine.setStylePlugin(spectral);
+        if (typeof window !== 'undefined' && window.location.pathname === '/') {
+          window.history.replaceState(null, '', `/?style=${encodeURIComponent(spectral.id)}`);
+        }
       }
     }
     engine.setPlaying(true);
@@ -530,7 +592,8 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
             engine,
             request.durationMs,
             request.fps ?? 30,
-            request.onProgress
+            request.onProgress,
+            request.signal
           );
           return { format: 'video', ...result };
         }

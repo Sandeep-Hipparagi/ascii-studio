@@ -198,6 +198,22 @@ export class GlyphAtlas {
     };
   }
 
+  /**
+   * Computes the maximum DPR that keeps at least `minSlots` (default 320, enough
+   * for 256 Braille glyphs + 64 ramp glyphs) inside `maxAtlasSize x maxAtlasSize`.
+   */
+  public getMaxSafeDpr(fontSizeCssPx: number, minSlots = 320): number {
+    const cssFont = Math.max(4, fontSizeCssPx);
+    const ratio = Math.max(0.45, Math.min(1.0, this.cellWidthPx / Math.max(1, this.cellHeightPx)));
+    const targetArea = (this.atlasWidth * this.atlasHeight) / Math.max(1, minSlots);
+    // slotW * slotH ≈ (cssFont * dpr * ratio * 1.1 + 2*pad) * (cssFont * dpr * 1.25 + 2*pad)
+    const estCellHAt1 = cssFont * 1.25;
+    const estCellWAt1 = cssFont * ratio * 1.1;
+    const maxDprSq = targetArea / Math.max(1, estCellWAt1 * estCellHAt1);
+    const safeDpr = Math.floor(Math.sqrt(maxDprSq) * 10) / 10;
+    return Math.max(1, safeDpr);
+  }
+
   public getFilterMode(): AtlasFilterMode {
     return this.filterMode;
   }

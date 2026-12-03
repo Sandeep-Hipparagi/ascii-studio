@@ -74,6 +74,7 @@ export function StudioViewport({
 }: StudioViewportProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const samplesMenuRef = useRef<HTMLDivElement | null>(null);
   const compareCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const panDragRef = useRef<{
     pointerId: number;
@@ -92,6 +93,26 @@ export function StudioViewport({
   const [isDragging, setIsDragging] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [samplesOpen, setSamplesOpen] = useState(false);
+
+  useEffect(() => {
+    if (!samplesOpen) return;
+    const onPointerDown = (e: globalThis.PointerEvent) => {
+      if (samplesMenuRef.current && !samplesMenuRef.current.contains(e.target as Node)) {
+        setSamplesOpen(false);
+      }
+    };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSamplesOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [samplesOpen]);
   const [compareEnabled, setCompareEnabled] = useState(false);
   const [splitPos, setSplitPos] = useState(0.5);
   const [mediaRevision, setMediaRevision] = useState(0);
@@ -191,6 +212,7 @@ export function StudioViewport({
     snapshot.isPlaying,
     snapshot.isVideoOrWebcam,
     snapshot.isWebcamActive,
+    snapshot.mediaRevision,
     snapshot.rows,
   ]);
 
@@ -442,7 +464,7 @@ export function StudioViewport({
                 snapshot.isContextLost
                   ? 'bg-red-500'
                   : snapshot.isPlaying
-                    ? 'bg-emerald-400 animate-pulse'
+                    ? 'bg-emerald-400 motion-safe:animate-pulse'
                     : 'bg-zinc-400'
               }`}
             />
@@ -471,6 +493,29 @@ export function StudioViewport({
           {isZoomModified && <span className="text-emerald-300">Reset</span>}
         </button>
       </div>
+
+      {/* WebGL2 Context Lost Recovery Overlay */}
+      {snapshot.isContextLost && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-zinc-950/90 p-6 text-center backdrop-blur-sm"
+        >
+          <p className="font-mono text-xs uppercase tracking-[0.12em] text-red-300">
+            WebGL2 Context Lost
+          </p>
+          <p className="max-w-sm text-xs leading-relaxed text-zinc-300">
+            The browser reclaimed the GPU graphics context. Waiting for automatic WebGL2 restoration.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-zinc-100 hover:border-zinc-500 hover:bg-zinc-800"
+          >
+            Reload Studio
+          </button>
+        </div>
+      )}
 
       {/* Media / Context Warning Toast */}
       {mediaError && (
@@ -563,7 +608,7 @@ export function StudioViewport({
           <span className="hidden sm:inline">Upload</span>
         </button>
 
-        <div className="relative">
+        <div ref={samplesMenuRef} className="relative">
           <button
             type="button"
             onClick={() => setSamplesOpen((o) => !o)}

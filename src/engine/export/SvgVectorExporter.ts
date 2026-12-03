@@ -11,6 +11,34 @@ import type {
 } from '../core/types';
 import { safeGlyph } from './TextAnsiExporter';
 
+const BRAILLE_DOT_BITS = [
+  0x01, 0x02, 0x04, 0x40,
+  0x08, 0x10, 0x20, 0x80,
+] as const;
+
+const PORTABLE_MONO_FONT_STACK =
+  "'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+/**
+ * Strips Next.js internal hashed font-face tokens (e.g. `__Geist_Mono_...`) or
+ * `var(--...)` references so downloaded SVGs render cleanly in external viewers.
+ */
+function resolvePortableMonoFontFamily(rawFamily: string): string {
+  const cleaned = rawFamily
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => {
+      if (!part) return false;
+      const unquoted = part.replace(/^['"]|['"]$/g, '');
+      if (unquoted.startsWith('__') || unquoted.startsWith('var(')) return false;
+      return true;
+    });
+
+  if (cleaned.length === 0) return PORTABLE_MONO_FONT_STACK;
+  const joined = cleaned.join(', ');
+  return joined.includes('monospace') ? joined : `${joined}, monospace`;
+}
+
 function escapeXml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -96,14 +124,20 @@ export function exportSvg(
   }
 
   const textNodes: string[] = [];
+  const brailleDots: string[] = [];
   const dprScale = Math.max(1, atlasMetrics.dpr);
   const baselineOffset =
     atlasMetrics.ascentPx !== undefined && atlasMetrics.ascentPx > 0
       ? atlasMetrics.ascentPx / dprScale
       : fontSize * 0.85;
 
+  const pitchX = cellW / 2;
+  const pitchY = cellH / 4;
+  const dotRadius = Math.max(0.5, Math.min(pitchX, pitchY) * 0.36).toFixed(2);
+
   for (let r = 0; r < rows; r += 1) {
-    const y = (r * cellH + baselineOffset).toFixed(2);
+    const yTop = r * cellH;
+    const y = (yTop + baselineOffset).toFixed(2);
     const rowBase = r * cols;
     let c = 0;
 
@@ -115,22 +149,47 @@ export function exportSvg(
       const fgB = fgRgba[p4 + 2] ?? 240;
       const fgA = fgRgba[p4 + 3] ?? 255;
 
-      // Run-length merge contiguous same-color glyphs into one <text> node.
-      // `textLength` pins the run to its exact monospace grid span so merged
-      // output stays pixel-identical to the per-glyph layout.
-      if (glyphs[idx] === ' ' || glyphs[idx] === undefined || fgA <= 0) {
+      const rawCh = glyphs[idx] ?? ' ';
+      if (rawCh === ' ' || fgA <= 0) {
         c += 1;
         continue;
       }
 
+      const code = rawCh.length === 1 ? rawCh.charCodeAt(0) : -1;
+      if (code >= 0x2800 && code <= 0x28ff) {
+        const mask = code - 0x2800;
+        if (mask !== 0) {
+          const fillCss = rgbaToCss(fgR, fgG, fgB, fgA);
+          const xLeft = c * cellW;
+          for (let dx = 0; dx < 2; dx += 1) {
+            const cx = (xLeft + (dx + 0.5) * pitchX).toFixed(2);
+            for (let dy = 0; dy < 4; dy += 1) {
+              const bit = BRAILLE_DOT_BITS[dx * 4 + dy] ?? 0;
+              if ((mask & bit) === 0) continue;
+              const cy = (yTop + (dy + 0.5) * pitchY).toFixed(2);
+              brailleDots.push(
+                `<circle cx="${cx}" cy="${cy}" r="${dotRadius}" fill="${fillCss}"/>`
+              );
+            }
+          }
+        }
+        c += 1;
+        continue;
+      }
+
+      // Run-length merge contiguous same-color glyphs into one <text> node.
+      // `textLength` pins the run to its exact monospace grid span so merged
+      // output stays pixel-identical to the per-glyph layout.
       let runEnd = c + 1;
-      let runText = safeGlyph(glyphs[idx] ?? ' ');
+      let runText = safeGlyph(rawCh);
       while (runEnd < cols) {
         const nIdx = rowBase + runEnd;
         const n4 = nIdx * 4;
         const nCh = glyphs[nIdx] ?? ' ';
+        const nCode = nCh.length === 1 ? nCh.charCodeAt(0) : -1;
         if (
           nCh === ' ' ||
+          (nCode >= 0x2800 && nCode <= 0x28ff) ||
           (fgRgba[n4 + 3] ?? 255) <= 0 ||
           (fgRgba[n4] ?? 240) !== fgR ||
           (fgRgba[n4 + 1] ?? 245) !== fgG ||
@@ -152,13 +211,21 @@ export function exportSvg(
     }
   }
 
-  const fontAttr = escapeXml(atlasMetrics.fontFamily);
-  return [
+  const fontAttr = escapeXml(resolvePortableMonoFontFamily(atlasMetrics.fontFamily));
+  const layers: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">`,
     ...rects,
-    `<g font-family="${fontAttr}" font-size="${fontSize}px" xml:space="preserve">`,
-    ...textNodes,
-    `</g>`,
-    `</svg>`,
-  ].join('\n');
+  ];
+  if (brailleDots.length > 0) {
+    layers.push(`<g>`, ...brailleDots, `</g>`);
+  }
+  if (textNodes.length > 0) {
+    layers.push(
+      `<g font-family="${fontAttr}" font-size="${fontSize}px" xml:space="preserve">`,
+      ...textNodes,
+      `</g>`
+    );
+  }
+  layers.push(`</svg>`);
+  return layers.join('\n');
 }

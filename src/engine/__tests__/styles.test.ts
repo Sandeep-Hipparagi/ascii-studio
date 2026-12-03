@@ -7,9 +7,21 @@ import {
   listStylesByMode,
   styleRegistry,
 } from '../../registry';
+import { AsciiEngine } from '../core/AsciiEngine';
+import {
+  CELL_FLAG_INVERT_GLYPH,
+  type CellBuffer,
+  type GlyphAtlasMetrics,
+  type PaletteConfig,
+} from '../core/types';
+import { exportPng } from '../export/MediaCaptureExporter';
+import { exportSvg } from '../export/SvgVectorExporter';
+import { exportAnsiTrueColor, exportPlainText, safeGlyph } from '../export/TextAnsiExporter';
 import { ReactionDiffusionStyle } from '../generative/ReactionDiffusionStyle';
+import { GLSL_PRELUDE } from '../glsl/prelude.glsl';
 import { BayerDitherStyle } from '../realtime/styles/BayerDitherStyle';
 import { BrailleHighResStyle } from '../realtime/styles/BrailleHighResStyle';
+import { ClassicDensityStyle } from '../realtime/styles/ClassicDensityStyle';
 import { SobelEdgeStyle } from '../realtime/styles/SobelEdgeStyle';
 
 describe('StyleRegistry & Plugin Schema Validation', () => {
@@ -250,5 +262,208 @@ describe('BayerDitherStyle Shadow Cutoff Gate', () => {
     });
 
     expect(result.glyphs?.every((g) => g === ' ')).toBe(true);
+  });
+});
+
+describe('Export Parity, Vector Braille & Invert Flag Consistency', () => {
+  it('sanitizes C0/C1/DEL control chars and emits Truecolor ANSI SGR runs', () => {
+    expect(safeGlyph('\x1b')).toBe(' ');
+    expect(safeGlyph('\x9b')).toBe(' ');
+    expect(safeGlyph('\x7f')).toBe(' ');
+    expect(safeGlyph('⣿')).toBe('⣿');
+
+    const buf: CellBuffer = {
+      cols: 3,
+      rows: 1,
+      glyphs: ['@', '\x1b', '#'],
+      fgRgba: new Uint8ClampedArray([
+        255, 100, 0, 255,
+        255, 100, 0, 255,
+        10, 200, 255, 255,
+      ]),
+      bgRgba: new Uint8ClampedArray([
+        10, 12, 14, 255,
+        10, 12, 14, 255,
+        10, 12, 14, 255,
+      ]),
+    };
+
+    expect(exportPlainText(buf)).toBe('@ #');
+    const ans = exportAnsiTrueColor(buf);
+    expect(ans).toContain('\x1b[48;2;10;12;14m');
+    expect(ans).toContain('\x1b[38;2;255;100;0m@');
+    expect(ans).toContain('\x1b[38;2;10;200;255m#');
+    expect(ans.endsWith('\x1b[0m')).toBe(true);
+  });
+
+  it('exports portable font-family and geometric 2x4 <circle> dots for Braille in SVG', () => {
+    const metrics: GlyphAtlasMetrics = {
+      fontFamily: "var(--font-geist-mono), __Geist_Mono_abc123, 'Geist Mono', monospace",
+      fontSizeCssPx: 12,
+      dpr: 2,
+      cellWidthPx: 16,
+      cellHeightPx: 32,
+      ascentPx: 26,
+      aspectRatio: 0.5,
+      slotWidthPx: 20,
+      slotHeightPx: 36,
+      atlasWidth: 2048,
+      atlasHeight: 2048,
+    };
+    const palette: PaletteConfig = {
+      colorMode: 'source',
+      fgRgba: [240, 245, 240, 255],
+      bgRgba: [10, 12, 14, 255],
+    };
+    const buf: CellBuffer = {
+      cols: 3,
+      rows: 1,
+      glyphs: ['\u28FF', 'A', 'B'],
+      fgRgba: new Uint8ClampedArray([
+        100, 220, 180, 255,
+        240, 245, 240, 255,
+        240, 245, 240, 255,
+      ]),
+      bgRgba: new Uint8ClampedArray([
+        10, 12, 14, 255,
+        10, 12, 14, 255,
+        10, 12, 14, 255,
+      ]),
+    };
+
+    const svg = exportSvg(buf, metrics, palette);
+    expect(svg).not.toContain('__Geist_Mono_abc123');
+    expect(svg).not.toContain('var(--font-geist-mono)');
+    expect(svg).toContain('font-family="&apos;Geist Mono&apos;, monospace"');
+
+    // U+28FF has all 8 Braille dots active -> 8 <circle> elements; 'AB' -> merged <text>
+    const circleCount = (svg.match(/<circle\b/g) ?? []).length;
+    expect(circleCount).toBe(8);
+    expect(svg).toContain('>AB</text>');
+  });
+
+  it('preserves elapsedGenSec in exportPng and eliminates CELL_FLAG_INVERT_GLYPH double-inversion', async () => {
+    const createMockCtx2d = () => ({
+      fillStyle: '#000',
+      font: '12px monospace',
+      textBaseline: 'top',
+      textAlign: 'left',
+      filter: 'none',
+      globalAlpha: 1,
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: 'medium',
+      clearRect: () => {},
+      fillRect: () => {},
+      fillText: () => {},
+      drawImage: () => {},
+      beginPath: () => {},
+      arc: () => {},
+      fill: () => {},
+      save: () => {},
+      restore: () => {},
+      measureText: () => ({
+        width: 8,
+        fontBoundingBoxAscent: 11,
+        fontBoundingBoxDescent: 3,
+      }),
+      getImageData: (_x: number, _y: number, w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4),
+      }),
+    });
+
+    const createMockCanvas = () => {
+      const ctx2d = createMockCtx2d();
+      const canvas = {
+        width: 160,
+        height: 96,
+        clientWidth: 160,
+        clientHeight: 96,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        getContext: (kind: string) => (kind === '2d' ? ctx2d : null),
+        toBlob: (cb: (b: Blob | null) => void, type?: string) => {
+          cb(new Blob(['png'], { type: type ?? 'image/png' }));
+        },
+      };
+      return canvas;
+    };
+
+    const origDoc = (globalThis as { document?: unknown }).document;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+
+    (globalThis as { document: unknown }).document = {
+      createElement: () => createMockCanvas(),
+    };
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+
+    try {
+      const mainCanvas = createMockCanvas() as unknown as HTMLCanvasElement;
+      const engine = new AsciiEngine(mainCanvas, { fontSizeCssPx: 12, dpr: 1 });
+      const harmonic = getStyleById('harmonic-interference');
+      expect(harmonic).toBeDefined();
+      engine.setStylePlugin(harmonic!);
+
+      engine.renderPreviewFrame(4.25, 1 / 60);
+      const blob = await exportPng(engine, 2);
+      expect(blob.size).toBeGreaterThan(0);
+
+      // Access elapsedGenSec via internal check: renderPreviewFrame set 4.25s; exportPng must not jump to performance.now()
+      const elapsedAfter = (engine as unknown as { elapsedGenSec: number }).elapsedGenSec;
+      expect(elapsedAfter).toBeCloseTo(4.25, 4);
+
+      // Verify ClassicDensity + invert produces inverted field/glyphs and clean captureCellBuffer
+      const srcCols = 4;
+      const srcRows = 1;
+      const rgba = new Uint8ClampedArray(srcCols * srcRows * 4);
+      for (let i = 0; i < srcCols; i += 1) {
+        const v = i === 0 ? 0 : 255;
+        rgba[i * 4] = v;
+        rgba[i * 4 + 1] = v;
+        rgba[i * 4 + 2] = v;
+        rgba[i * 4 + 3] = 255;
+      }
+      const normalOut = ClassicDensityStyle.process({
+        cols: srcCols,
+        rows: srcRows,
+        rgba,
+        params: { ...getDefaultParams(ClassicDensityStyle), invert: false },
+      });
+      const normalGlyph0 = normalOut.glyphs?.[0];
+      const normalGlyph1 = normalOut.glyphs?.[1];
+      expect(normalGlyph0).toBe(' ');
+      expect(normalGlyph1).toBe('@');
+
+      const invertedOut = ClassicDensityStyle.process({
+        cols: srcCols,
+        rows: srcRows,
+        rgba,
+        params: { ...getDefaultParams(ClassicDensityStyle), invert: true },
+      });
+      expect(invertedOut.glyphs?.[0]).toBe('@');
+      expect(invertedOut.glyphs?.[1]).toBe(' ');
+
+      // Verify GLSL prelude reads u_grading.w for invert parity
+      expect(GLSL_PRELUDE).toContain('if (u_grading.w > 0.5)');
+
+      // Verify captureCellBuffer handles explicit CELL_FLAG_INVERT_GLYPH cleanly if passed
+      (engine as unknown as { lastCellOutput: unknown }).lastCellOutput = {
+        cols: 2,
+        rows: 1,
+        field: new Float32Array([0.8, 0, 0.8, 1, 0.8, 0, 0.8, 1]),
+        glyphs: ['@', '#'],
+      };
+      engine.setGrading({ invert: true });
+      const cellBuf = engine.captureCellBuffer();
+      expect(cellBuf.glyphs).toEqual(['@', '#']);
+      expect(CELL_FLAG_INVERT_GLYPH).toBe(1 << 17);
+
+      engine.dispose();
+    } finally {
+      (globalThis as { document?: unknown }).document = origDoc;
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancelRaf;
+    }
   });
 });

@@ -122,9 +122,6 @@ export function StyleControlsPanel({
   onSetPalette,
   onSetPostFx,
 }: StyleControlsPanelProps) {
-  const [selectedMode, setSelectedMode] = useState<StyleMode>(
-    snapshot.sourceKind === 'generative' ? 'generative' : 'realtime'
-  );
   const [customRampDraft, setCustomRampDraft] = useState<string>(snapshot.ramp);
   const [openSections, setOpenSections] = useState<Record<AccordionSectionId, boolean>>({
     style: true,
@@ -143,7 +140,7 @@ export function StyleControlsPanel({
   const generativeStyles = useMemo(() => listStylesByMode('generative'), []);
 
   const currentMode: StyleMode =
-    snapshot.sourceKind === 'generative' ? 'generative' : selectedMode;
+    snapshot.sourceKind === 'generative' ? 'generative' : 'realtime';
   const visibleStyles = currentMode === 'realtime' ? realtimeStyles : generativeStyles;
 
   const activePlugin = useMemo(() => {
@@ -184,7 +181,7 @@ export function StyleControlsPanel({
   };
 
   const handleModeSwitch = (mode: StyleMode) => {
-    setSelectedMode(mode);
+    if (currentMode === mode) return;
     const list = mode === 'realtime' ? realtimeStyles : generativeStyles;
     const first = list[0];
     if (first && snapshot.activeStyleId !== first.id) {
@@ -280,7 +277,7 @@ export function StyleControlsPanel({
             </div>
 
             <div className="flex items-center justify-between pt-0.5 text-[11px]">
-              <span className="font-mono text-zinc-500">
+              <span className="font-mono text-[var(--text-muted)]">
                 {visibleStyles.length} presets in mode
               </span>
               <Link
@@ -329,7 +326,7 @@ export function StyleControlsPanel({
               {groupedUniforms.map(([groupKey, controls]) => (
                 <div key={groupKey} className="space-y-2.5">
                   {groupedUniforms.length > 1 && groupKey !== 'general' && (
-                    <div className="border-b border-[var(--border-subtle)] pb-1 font-mono text-[10px] uppercase tracking-[0.1em] text-zinc-500">
+                    <div className="border-b border-[var(--border-subtle)] pb-1 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                       {CONTROL_GROUP_LABELS[groupKey]}
                     </div>
                   )}
@@ -646,7 +643,7 @@ function AccordionSection({
           </span>
         </div>
         <div className="flex items-center gap-2 min-w-0">
-          <span className="truncate font-mono text-[10px] text-zinc-500">
+          <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
             {summary}
           </span>
           <ChevronDown
