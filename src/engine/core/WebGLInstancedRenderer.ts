@@ -8,7 +8,10 @@ import type { GlyphAtlas } from './GlyphAtlas';
 import {
   CELL_FLAG_INVERT_GLYPH,
   CELL_FLAG_ROTATE_QUAD,
+  CELL_FLAG_SHAPE_CROSS,
+  CELL_FLAG_SHAPE_GUTTER_SQUARE,
   CELL_FLAG_SHAPE_HOLLOW_SQUARE,
+  CELL_FLAG_SHAPE_ROUND_DOT,
   CELL_FLAG_SHAPE_SOLID_BLOCK,
   INSTANCE_STRIDE_BYTES,
   type GlyphSlot,
@@ -82,6 +85,8 @@ const FRAGMENT_SHADER_SOURCE = `#version 300 es
 precision mediump float;
 
 uniform sampler2D u_atlasTex;
+uniform vec2 u_cellSizePx;
+uniform float u_gutterPx;
 uniform float u_crtScanlineIntensity;
 uniform float u_crtScanlineDensity;
 uniform float u_bloomIntensity;
@@ -98,6 +103,7 @@ out vec4 outColor;
 
 void main() {
   float glyphAlpha;
+  vec2 cellPxSize = max(vec2(1.0), floor(u_cellSizePx + 0.5));
   if ((v_flags & 524288u) != 0u) {
     // Pixel-crisp shader-drawn hollow square (▫)
     vec2 d = abs(v_cellUv - 0.5);
@@ -108,6 +114,28 @@ void main() {
     // Pixel-crisp shader-drawn solid block (■)
     vec2 d = abs(v_cellUv - 0.5);
     glyphAlpha = step(max(d.x, d.y), 0.41);
+  } else if ((v_flags & 2097152u) != 0u) {
+    // Pixel-crisp shader-drawn "x" mark (~40% cell extent)
+    vec2 px = (v_cellUv - 0.5) * cellPxSize;
+    float minDim = min(cellPxSize.x, cellPxSize.y);
+    float halfExt = minDim <= 4.5 ? minDim * 0.38 : minDim * 0.23;
+    float strokeHalf = max(0.52, minDim * 0.085);
+    float dDiag = min(abs(px.x - px.y), abs(px.x + px.y)) * 0.70710678;
+    float inBox = step(max(abs(px.x), abs(px.y)), halfExt);
+    glyphAlpha = inBox * step(dDiag, strokeHalf);
+  } else if ((v_flags & 4194304u) != 0u) {
+    // Pixel-crisp shader-drawn centered round dot (~55% cell diameter)
+    vec2 px = (v_cellUv - 0.5) * cellPxSize;
+    float minDim = min(cellPxSize.x, cellPxSize.y);
+    float radius = max(0.75, minDim * 0.275);
+    glyphAlpha = smoothstep(radius + 0.35, radius - 0.35, length(px));
+  } else if ((v_flags & 8388608u) != 0u) {
+    // Pixel-crisp solid square leaving an exact u_gutterPx dark gutter in device px
+    vec2 pxInCell = v_cellUv * cellPxSize;
+    float g = clamp(u_gutterPx, 0.0, min(cellPxSize.x, cellPxSize.y) * 0.45);
+    float inX = step(pxInCell.x, cellPxSize.x - g - 0.001);
+    float inY = step(pxInCell.y, cellPxSize.y - g - 0.001);
+    glyphAlpha = inX * inY;
   } else {
     glyphAlpha = texture(u_atlasTex, v_uv).a;
   }
@@ -399,7 +427,8 @@ export class Canvas2DRenderer {
       bloomThreshold: 0.55,
       backdropOpacity: 0,
     },
-    backdropSource: BackdropSource | null = null
+    backdropSource: BackdropSource | null = null,
+    gutterPx = 1
   ): void {
     if (!this.hasContext() || !this.ctx) return;
     const ctx = this.ctx;
@@ -523,6 +552,42 @@ export class Canvas2DRenderer {
         continue;
       }
 
+      if ((cellFlags & CELL_FLAG_SHAPE_GUTTER_SQUARE) !== 0) {
+        const g = Math.min(Math.min(cellW, cellH) * 0.45, Math.max(0, gutterPx));
+        const bw = Math.max(1, cellW - g);
+        const bh = Math.max(1, cellH - g);
+        ctx.fillRect(x0, y0, bw, bh);
+        i += 1;
+        continue;
+      }
+
+      if ((cellFlags & CELL_FLAG_SHAPE_ROUND_DOT) !== 0) {
+        const minDim = Math.min(cellW, cellH);
+        const radius = Math.max(0.75, minDim * 0.275);
+        ctx.beginPath();
+        ctx.arc(x0 + cellW * 0.5, y0 + cellH * 0.5, radius, 0, Math.PI * 2);
+        ctx.fill();
+        i += 1;
+        continue;
+      }
+
+      if ((cellFlags & CELL_FLAG_SHAPE_CROSS) !== 0) {
+        const minDim = Math.min(cellW, cellH);
+        const half = Math.max(1, minDim * 0.22);
+        const cx = x0 + cellW * 0.5;
+        const cy = y0 + cellH * 0.5;
+        ctx.strokeStyle = style;
+        ctx.lineWidth = Math.max(1, minDim * 0.16);
+        ctx.beginPath();
+        ctx.moveTo(cx - half, cy - half);
+        ctx.lineTo(cx + half, cy + half);
+        ctx.moveTo(cx + half, cy - half);
+        ctx.lineTo(cx - half, cy + half);
+        ctx.stroke();
+        i += 1;
+        continue;
+      }
+
       if (code >= 0x2800 && code <= 0x28ff) {
         const mask = code - 0x2800;
         if (mask !== 0) {
@@ -555,7 +620,13 @@ export class Canvas2DRenderer {
         if (
           nCh === ' ' ||
           (nCode >= 0x2800 && nCode <= 0x28ff) ||
-          (nFlags & (CELL_FLAG_SHAPE_HOLLOW_SQUARE | CELL_FLAG_SHAPE_SOLID_BLOCK)) !== 0
+          (nFlags &
+            (CELL_FLAG_SHAPE_HOLLOW_SQUARE |
+              CELL_FLAG_SHAPE_SOLID_BLOCK |
+              CELL_FLAG_SHAPE_CROSS |
+              CELL_FLAG_SHAPE_ROUND_DOT |
+              CELL_FLAG_SHAPE_GUTTER_SQUARE)) !==
+            0
         ) break;
 
         const nY = Math.round(this.yPx[nextIdx] ?? 0);
@@ -626,6 +697,7 @@ export class WebGLInstancedRenderer {
   private uViewportPx: WebGLUniformLocation | null = null;
   private uCellSizePx: WebGLUniformLocation | null = null;
   private uAtlasTex: WebGLUniformLocation | null = null;
+  private uGutterPx: WebGLUniformLocation | null = null;
   private uCrtIntensity: WebGLUniformLocation | null = null;
   private uCrtDensity: WebGLUniformLocation | null = null;
   private uBloomIntensity: WebGLUniformLocation | null = null;
@@ -655,6 +727,7 @@ export class WebGLInstancedRenderer {
   private ugCrtDensity: WebGLUniformLocation | null = null;
   private ugBloomIntensity: WebGLUniformLocation | null = null;
   private ugBloomThreshold: WebGLUniformLocation | null = null;
+  private ugGutterPx: WebGLUniformLocation | null = null;
 
   private backdropProgram: WebGLProgram | null = null;
   private backdropTex: WebGLTexture | null = null;
@@ -891,7 +964,8 @@ export class WebGLInstancedRenderer {
       bloomThreshold: 0.55,
       backdropOpacity: 0,
     },
-    backdropSource: BackdropSource | null = null
+    backdropSource: BackdropSource | null = null,
+    gutterPx = 1
   ): void {
     if (this.isUsingFallback2d()) {
       this.lastAtlas = atlas;
@@ -901,7 +975,8 @@ export class WebGLInstancedRenderer {
         cellHeightPx,
         clearRgba,
         postFx,
-        backdropSource
+        backdropSource,
+        gutterPx
       );
       return;
     }
@@ -943,6 +1018,7 @@ export class WebGLInstancedRenderer {
 
     gl.uniform2f(this.uViewportPx, width, height);
     gl.uniform2f(this.uCellSizePx, cellWidthPx, cellHeightPx);
+    gl.uniform1f(this.uGutterPx, gutterPx);
     gl.uniform1f(this.uCrtIntensity, postFx.crtScanlineIntensity);
     gl.uniform1f(this.uCrtDensity, postFx.crtScanlineDensity);
     gl.uniform1f(this.uBloomIntensity, postFx.bloomIntensity);
@@ -1067,6 +1143,7 @@ export class WebGLInstancedRenderer {
     gl.uniform1f(this.ugCrtDensity, postFx.crtScanlineDensity);
     gl.uniform1f(this.ugBloomIntensity, postFx.bloomIntensity);
     gl.uniform1f(this.ugBloomThreshold, postFx.bloomThreshold);
+    gl.uniform1f(this.ugGutterPx, 1);
 
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, instanceTotal);
     gl.bindVertexArray(null);
@@ -1285,6 +1362,7 @@ export class WebGLInstancedRenderer {
     this.uViewportPx = gl.getUniformLocation(program, 'u_viewportPx');
     this.uCellSizePx = gl.getUniformLocation(program, 'u_cellSizePx');
     this.uAtlasTex = gl.getUniformLocation(program, 'u_atlasTex');
+    this.uGutterPx = gl.getUniformLocation(program, 'u_gutterPx');
     this.uCrtIntensity = gl.getUniformLocation(program, 'u_crtScanlineIntensity');
     this.uCrtDensity = gl.getUniformLocation(program, 'u_crtScanlineDensity');
     this.uBloomIntensity = gl.getUniformLocation(program, 'u_bloomIntensity');
@@ -1349,6 +1427,7 @@ export class WebGLInstancedRenderer {
     this.ugCrtDensity = gl.getUniformLocation(genProgram, 'u_crtScanlineDensity');
     this.ugBloomIntensity = gl.getUniformLocation(genProgram, 'u_bloomIntensity');
     this.ugBloomThreshold = gl.getUniformLocation(genProgram, 'u_bloomThreshold');
+    this.ugGutterPx = gl.getUniformLocation(genProgram, 'u_gutterPx');
   }
 
   private ensureBackdropProgram(gl: WebGL2RenderingContext): void {

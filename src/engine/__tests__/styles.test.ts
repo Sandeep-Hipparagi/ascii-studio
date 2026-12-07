@@ -26,6 +26,9 @@ import {
 } from '../core/runtimeProfile';
 import {
   CELL_FLAG_INVERT_GLYPH,
+  CELL_FLAG_SHAPE_CROSS,
+  CELL_FLAG_SHAPE_GUTTER_SQUARE,
+  CELL_FLAG_SHAPE_ROUND_DOT,
   type CellBuffer,
   type GlyphAtlasMetrics,
   type PaletteConfig,
@@ -566,6 +569,7 @@ describe('PosterGlyphStyle 5-Band Posterisation, Hysteresis & Reveal', () => {
       rgba,
       params: {
         ...getDefaultParams(PosterGlyphStyle),
+        bgKey: 0,
         reveal: 'none',
         breathing: false,
         pointerFx: false,
@@ -593,6 +597,7 @@ describe('PosterGlyphStyle 5-Band Posterisation, Hysteresis & Reveal', () => {
       ...getDefaultParams(PosterGlyphStyle),
       contrast: 1.0,
       gamma: 1.0,
+      bgKey: 0,
       hysteresis: 0.04,
       smoothing: 0.35,
       reveal: 'none',
@@ -637,6 +642,7 @@ describe('PosterGlyphStyle 5-Band Posterisation, Hysteresis & Reveal', () => {
     const stateMap = new Map<string, unknown>();
     const params = {
       ...getDefaultParams(PosterGlyphStyle),
+      bgKey: 0,
       breathing: false,
       pointerFx: true,
       reveal: 'wipe-up',
@@ -677,6 +683,147 @@ describe('PosterGlyphStyle 5-Band Posterisation, Hysteresis & Reveal', () => {
       stateMap,
     });
     expect(hovered.glyphs?.[0]).toBe('K');
+  });
+
+  it('maps dot-matrix 4-band ramp to [EMPTY, CROSS, DOT, FILL] with neutral R=G=B palette and bgKey cutoff', () => {
+    const cols = 4;
+    const rows = 2;
+    const rgba = new Uint8ClampedArray(cols * rows * 4);
+    // Row 0: below bgKey (20/255 = 0.078), CROSS (~95), DOT (~165), FILL (245)
+    // Row 1: mid-gradient edge band values to exercise Bayer dithering
+    const lums = [20, 95, 165, 245, 48, 110, 175, 240];
+    for (let i = 0; i < lums.length; i += 1) {
+      const v = lums[i]!;
+      // Feed lime-tinted pixels to prove PosterGlyphStyle outputs strictly neutral R=G=B
+      rgba[i * 4] = Math.round(v * 0.6);
+      rgba[i * 4 + 1] = v;
+      rgba[i * 4 + 2] = Math.round(v * 0.2);
+      rgba[i * 4 + 3] = 255;
+    }
+
+    const params = {
+      ...getDefaultParams(PosterGlyphStyle),
+      cellSize: 3,
+      bands: 4,
+      ramp: 'dot-matrix',
+      bgKey: 0.18,
+      contrast: 1.35,
+      gamma: 0.9,
+      hysteresis: 0.03,
+      smoothing: 1.0,
+      ditherEdge: false,
+      gutterPx: 1,
+      tone: 'mono',
+      reveal: 'none',
+      breathing: 0,
+      pointerFx: false,
+    };
+
+    const out = PosterGlyphStyle.process({
+      cols,
+      rows,
+      rgba,
+      params,
+      stateMap: new Map(),
+    });
+
+    // Cell 0 (rawY < bgKey=0.18) MUST be forced to EMPTY
+    expect(out.glyphs?.[0]).toBe(' ');
+    expect(out.shapeFlags?.[0]).toBe(0);
+    expect(out.rgb?.[3]).toBe(0);
+
+    // Non-empty dot-matrix cells map strictly to CROSS, DOT, FILL shapes & neutral R=G=B colors
+    expect(out.shapeFlags?.[1]).toBe(CELL_FLAG_SHAPE_CROSS);
+    expect(out.shapeFlags?.[2]).toBe(CELL_FLAG_SHAPE_ROUND_DOT);
+    expect(out.shapeFlags?.[3]).toBe(CELL_FLAG_SHAPE_GUTTER_SQUARE);
+
+    expect(out.rgb?.[1 * 4]).toBe(90); // #5a5a5a
+    expect(out.rgb?.[2 * 4]).toBe(176); // #b0b0b0
+    expect(out.rgb?.[3 * 4]).toBe(255); // #ffffff
+
+    for (let i = 0; i < cols * rows; i += 1) {
+      const r = out.rgb?.[i * 4] ?? 0;
+      const g = out.rgb?.[i * 4 + 1] ?? 0;
+      const b = out.rgb?.[i * 4 + 2] ?? 0;
+      expect(r).toBe(g);
+      expect(g).toBe(b);
+    }
+
+    // Exported SVG includes crisp dot-matrix vector primitives for cross, dot, and gutter square
+    const svg = exportSvg(
+      {
+        cols,
+        rows,
+        glyphs: Array.from(out.glyphs ?? []),
+        fgRgba: out.rgb ?? new Uint8ClampedArray(cols * rows * 4),
+        bgRgba: new Uint8ClampedArray(cols * rows * 4),
+      },
+      {
+        fontFamily: 'monospace',
+        fontSizeCssPx: 3,
+        dpr: 1,
+        cellWidthPx: 3,
+        cellHeightPx: 3,
+        aspectRatio: 1,
+        slotWidthPx: 7,
+        slotHeightPx: 7,
+        atlasWidth: 512,
+        atlasHeight: 512,
+      },
+      {
+        colorMode: 'source',
+        fgRgba: [255, 255, 255, 255],
+        bgRgba: [0, 0, 0, 255],
+      }
+    );
+    expect(svg).toContain('<path ');
+    expect(svg).toContain('<circle ');
+    expect(svg).toContain('<rect ');
+  });
+
+  it('keeps Bayer 4x4 edge dithering temporally stable across identical frames', () => {
+    const cols = 8;
+    const rows = 8;
+    const rgba = new Uint8ClampedArray(cols * rows * 4);
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const idx = r * cols + c;
+        const v = c < 2 ? 20 : c < 6 ? Math.round(70 + ((c - 2) / 3) * 100) : 235;
+        rgba[idx * 4] = v;
+        rgba[idx * 4 + 1] = v;
+        rgba[idx * 4 + 2] = v;
+        rgba[idx * 4 + 3] = 255;
+      }
+    }
+
+    const params = {
+      ...getDefaultParams(PosterGlyphStyle),
+      cellSize: 3,
+      bands: 4,
+      ramp: 'dot-matrix',
+      bgKey: 0.18,
+      contrast: 1.35,
+      gamma: 0.9,
+      smoothing: 0.35,
+      ditherEdge: true,
+      ditherSize: '4',
+      reveal: 'none',
+      breathing: false,
+      pointerFx: false,
+    };
+
+    const stateMap = new Map<string, unknown>();
+    const frame1 = PosterGlyphStyle.process({ cols, rows, rgba, params, stateMap });
+    const g1 = [...(frame1.glyphs ?? [])];
+    const frame2 = PosterGlyphStyle.process({ cols, rows, rgba, params, stateMap });
+    const g2 = [...(frame2.glyphs ?? [])];
+    const frame3 = PosterGlyphStyle.process({ cols, rows, rgba, params, stateMap });
+    const g3 = [...(frame3.glyphs ?? [])];
+
+    expect(g2).toEqual(g1);
+    expect(g3).toEqual(g1);
+    // Edge transition columns must contain mixed quantized symbols rather than flat uniform band
+    expect(new Set(g1).size).toBeGreaterThanOrEqual(3);
   });
 });
 

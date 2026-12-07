@@ -11,6 +11,9 @@ export const CELL_FLAG_INVERT_GLYPH = 1 << 17;
 export const CELL_FLAG_EDGE_EMPHASIS = 1 << 18;
 export const CELL_FLAG_SHAPE_HOLLOW_SQUARE = 1 << 19;
 export const CELL_FLAG_SHAPE_SOLID_BLOCK = 1 << 20;
+export const CELL_FLAG_SHAPE_CROSS = 1 << 21;
+export const CELL_FLAG_SHAPE_ROUND_DOT = 1 << 22;
+export const CELL_FLAG_SHAPE_GUTTER_SQUARE = 1 << 23;
 
 export type AtlasFilterMode = 'linear' | 'nearest';
 export type DitherMode = 'none' | 'bayer4' | 'bayer8';

@@ -188,6 +188,47 @@ export function exportSvg(
         continue;
       }
 
+      if (rawCh === '▪') {
+        const gutter = Math.min(cellW * 0.4, cellH * 0.4, 1);
+        const x = (c * cellW).toFixed(2);
+        const yRect = yTop.toFixed(2);
+        const wRect = Math.max(0.5, cellW - gutter).toFixed(2);
+        const hRect = Math.max(0.5, cellH - gutter).toFixed(2);
+        rects.push(
+          `<rect x="${x}" y="${yRect}" width="${wRect}" height="${hRect}" fill="${rgbaToCss(fgR, fgG, fgB, fgA)}"/>`
+        );
+        c += 1;
+        continue;
+      }
+
+      if (rawCh === '●') {
+        const cx = (c * cellW + cellW * 0.5).toFixed(2);
+        const cy = (yTop + cellH * 0.5).toFixed(2);
+        const rDot = (Math.min(cellW, cellH) * 0.275).toFixed(2);
+        brailleDots.push(
+          `<circle cx="${cx}" cy="${cy}" r="${rDot}" fill="${rgbaToCss(fgR, fgG, fgB, fgA)}"/>`
+        );
+        c += 1;
+        continue;
+      }
+
+      if (rawCh === '×') {
+        const half = Math.min(cellW, cellH) * 0.22;
+        const cx = c * cellW + cellW * 0.5;
+        const cy = yTop + cellH * 0.5;
+        const strokeW = Math.max(0.45, Math.min(cellW, cellH) * 0.16).toFixed(2);
+        const strokeCss = rgbaToCss(fgR, fgG, fgB, fgA);
+        const x1 = (cx - half).toFixed(2);
+        const y1 = (cy - half).toFixed(2);
+        const x2 = (cx + half).toFixed(2);
+        const y2 = (cy + half).toFixed(2);
+        brailleDots.push(
+          `<path d="M${x1} ${y1}L${x2} ${y2}M${x2} ${y1}L${x1} ${y2}" stroke="${strokeCss}" stroke-width="${strokeW}" stroke-linecap="square" fill="none"/>`
+        );
+        c += 1;
+        continue;
+      }
+
       if (code >= 0x2800 && code <= 0x28ff) {
         const mask = code - 0x2800;
         if (mask !== 0) {
@@ -225,6 +266,9 @@ export function exportSvg(
           nCh === '█' ||
           nCh === '▫' ||
           nCh === '□' ||
+          nCh === '▪' ||
+          nCh === '●' ||
+          nCh === '×' ||
           (nCode >= 0x2800 && nCode <= 0x28ff) ||
           (fgRgba[n4 + 3] ?? 255) <= 0 ||
           (fgRgba[n4] ?? 240) !== fgR ||

@@ -22,7 +22,10 @@ import { WebGLInstancedRenderer } from './WebGLInstancedRenderer';
 import {
   CELL_FLAG_EDGE_EMPHASIS,
   CELL_FLAG_INVERT_GLYPH,
+  CELL_FLAG_SHAPE_CROSS,
+  CELL_FLAG_SHAPE_GUTTER_SQUARE,
   CELL_FLAG_SHAPE_HOLLOW_SQUARE,
+  CELL_FLAG_SHAPE_ROUND_DOT,
   CELL_FLAG_SHAPE_SOLID_BLOCK,
   type AsciiEngineSnapshot,
   type AtlasFilterMode,
@@ -525,7 +528,7 @@ export class AsciiEngine {
     const clampedCols = Math.max(16, Math.min(320, Math.round(targetCols)));
     const ratio = this.atlas.getMetrics().aspectRatio;
     const nextFontCssPx = Math.max(
-      6,
+      3,
       Math.min(32, this.viewportCssW / (clampedCols * Math.max(0.35, ratio)))
     );
     this.setFontSize(Math.round(nextFontCssPx * 10) / 10);
@@ -1147,13 +1150,21 @@ export class AsciiEngine {
         ? this.media.getBlurredBackdropSurface(viewW, viewH, this.grading.fitMode)
         : null;
 
+    const gutterPx =
+      this.sourceKind === 'media' &&
+      this.activeRealtimePlugin?.id === 'poster-glyph' &&
+      typeof this.realtimeParams.gutterPx === 'number'
+        ? this.realtimeParams.gutterPx
+        : 1;
+
     this.renderer.flush(
       this.atlas,
       metrics.cellWidthPx,
       metrics.cellHeightPx,
       [bg[0] / 255, bg[1] / 255, bg[2] / 255, bg[3] / 255],
       this.postFx,
-      backdropSurface
+      backdropSurface,
+      gutterPx
     );
 
     return true;
@@ -1214,10 +1225,18 @@ export class AsciiEngine {
 
     if (ch === ' ') return null;
 
-    if (ch === '▫' || ch === '□') {
+    if (output.shapeFlags && (output.shapeFlags[idx] ?? 0) !== 0) {
+      flags |= output.shapeFlags[idx] ?? 0;
+    } else if (ch === '▫' || ch === '□') {
       flags |= CELL_FLAG_SHAPE_HOLLOW_SQUARE;
     } else if (ch === '■' || ch === '█') {
       flags |= CELL_FLAG_SHAPE_SOLID_BLOCK;
+    } else if (ch === '×') {
+      flags |= CELL_FLAG_SHAPE_CROSS;
+    } else if (ch === '●') {
+      flags |= CELL_FLAG_SHAPE_ROUND_DOT;
+    } else if (ch === '▪') {
+      flags |= CELL_FLAG_SHAPE_GUTTER_SQUARE;
     }
 
     const [fgDefR, fgDefG, fgDefB, fgDefA] = this.palette.fgRgba;

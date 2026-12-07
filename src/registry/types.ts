@@ -172,6 +172,8 @@ export interface RealtimeStyleOutput extends CellFieldOutput {
   readonly glyphs?: readonly string[];
   /** Optional quantized character ramp override resolved from plugin params. */
   readonly resolvedRamp?: string;
+  /** Optional per-cell WebGL/Canvas2D shader shape flags bitmask. */
+  readonly shapeFlags?: Uint32Array;
 }
 
 export interface RealtimeStylePlugin<

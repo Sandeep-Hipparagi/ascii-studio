@@ -235,7 +235,7 @@ export function HomeClient() {
                 src="/motion/eye.mp4"
                 poster="/motion/eye.webp"
                 style="poster-glyph"
-                params={{ cellSize: 8 }}
+                params={{ cellSize: 8, bgKey: 0 }}
                 aspectRatio="4 / 5"
                 priority={true}
                 replayOnHover={true}

@@ -190,7 +190,7 @@ export class GlyphAtlas {
   public constructor(options: GlyphAtlasOptions = {}) {
     this.hasCustomFontFamily = options.fontFamily !== undefined;
     this.fontFamily = options.fontFamily ?? resolveDefaultMonoFontFamily();
-    this.fontSizeCssPx = Math.max(4, options.fontSizeCssPx ?? 12);
+    this.fontSizeCssPx = Math.max(3, options.fontSizeCssPx ?? 12);
     this.dpr = Math.max(1, options.dpr ?? (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1));
     this.maxAtlasSize = Math.min(2048, Math.max(256, options.maxAtlasSize ?? DEFAULT_MAX_ATLAS_SIZE));
     this.paddingPx = Math.max(1, options.paddingPx ?? DEFAULT_PADDING_PX);
@@ -266,7 +266,7 @@ export class GlyphAtlas {
     dpr: number = this.dpr,
     fontFamily?: string
   ): boolean {
-    const nextFontPx = Math.max(4, fontSizeCssPx);
+    const nextFontPx = Math.max(3, fontSizeCssPx);
     const nextDpr = Math.max(1, dpr);
     const nextFamily = fontFamily ?? (this.hasCustomFontFamily ? this.fontFamily : resolveDefaultMonoFontFamily());
     if (fontFamily !== undefined) {
@@ -550,7 +550,7 @@ export class GlyphAtlas {
 
     const physicalFontPx = this.fontSizeCssPx * this.dpr;
     if (this.squareCells) {
-      const sidePx = Math.max(4, Math.round(physicalFontPx));
+      const sidePx = Math.max(3, Math.round(physicalFontPx));
       this.cellWidthPx = sidePx;
       this.cellHeightPx = sidePx;
       this.ascentPx = Math.round(sidePx * 0.82 * 100) / 100;
