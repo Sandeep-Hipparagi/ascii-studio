@@ -788,6 +788,25 @@ function UniformControlField({
       );
     }
 
+    case 'text': {
+      const strVal = typeof value === 'string' ? value : control.default;
+      return (
+        <div className="space-y-1.5">
+          <label className="block text-xs font-medium text-zinc-300">
+            {control.label}
+          </label>
+          <input
+            type="text"
+            aria-label={control.label}
+            value={strVal}
+            placeholder={control.placeholder}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-card)] px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
+          />
+        </div>
+      );
+    }
+
     case 'vec2': {
       const vecVal = Array.isArray(value) ? value : control.default;
       const vx = Number(vecVal[0] ?? control.default[0]);

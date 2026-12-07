@@ -108,6 +108,7 @@ export const REALTIME_STYLE_SAMPLE_PATHS: Readonly<Record<string, string>> = {
   'sobel-edge': '/samples/hasta-mudra-silver.jpg',
   'bayer-dither': '/samples/odissi-trio.jpg',
   'braille-highres': '/samples/classical-gaze.jpg',
+  'poster-glyph': '/samples/classical-gaze.jpg',
 };
 
 export const REALTIME_STYLE_SAMPLE_IDS: Readonly<Record<string, string>> = {
@@ -115,6 +116,7 @@ export const REALTIME_STYLE_SAMPLE_IDS: Readonly<Record<string, string>> = {
   'sobel-edge': 'hasta-mudra-silver',
   'bayer-dither': 'odissi-trio',
   'braille-highres': 'classical-gaze',
+  'poster-glyph': 'classical-gaze',
 };
 
 export function getCuratedSampleById(id: string): CuratedSampleAsset | undefined {

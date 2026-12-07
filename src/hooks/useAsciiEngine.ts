@@ -751,6 +751,7 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
 
       const isActive = pointerDownRef.current || isDownEvent;
       engine.setPointer(normX, normY, isActive, speed);
+      engine.setPointerHover(true, normX, normY);
 
       if (isActive) {
         const snap = engine.getSnapshot();

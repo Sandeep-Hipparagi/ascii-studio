@@ -8,6 +8,8 @@ import type { GlyphAtlas } from './GlyphAtlas';
 import {
   CELL_FLAG_INVERT_GLYPH,
   CELL_FLAG_ROTATE_QUAD,
+  CELL_FLAG_SHAPE_HOLLOW_SQUARE,
+  CELL_FLAG_SHAPE_SOLID_BLOCK,
   INSTANCE_STRIDE_BYTES,
   type GlyphSlot,
   type PostFxUniforms,
@@ -37,6 +39,7 @@ uniform vec2 u_viewportPx;
 uniform vec2 u_cellSizePx;
 
 out vec2 v_uv;
+out vec2 v_cellUv;
 out vec4 v_uvBounds;
 out vec4 v_fgColor;
 out vec4 v_bgColor;
@@ -67,6 +70,7 @@ void main() {
   gl_Position = vec4(ndc, 0.0, 1.0);
 
   v_uv = a_glyphUvRect.xy + a_corner * a_glyphUvRect.zw;
+  v_cellUv = a_corner;
   v_uvBounds = vec4(a_glyphUvRect.xy, a_glyphUvRect.xy + a_glyphUvRect.zw);
   v_fgColor = a_fgColor;
   v_bgColor = a_bgColor;
@@ -84,6 +88,7 @@ uniform float u_bloomIntensity;
 uniform float u_bloomThreshold;
 
 in vec2 v_uv;
+in vec2 v_cellUv;
 in vec4 v_uvBounds;
 in vec4 v_fgColor;
 in vec4 v_bgColor;
@@ -92,7 +97,20 @@ flat in uint v_flags;
 out vec4 outColor;
 
 void main() {
-  float glyphAlpha = texture(u_atlasTex, v_uv).a;
+  float glyphAlpha;
+  if ((v_flags & 524288u) != 0u) {
+    // Pixel-crisp shader-drawn hollow square (▫)
+    vec2 d = abs(v_cellUv - 0.5);
+    float outer = step(max(d.x, d.y), 0.41);
+    float inner = step(max(d.x, d.y), 0.17);
+    glyphAlpha = outer - inner;
+  } else if ((v_flags & 1048576u) != 0u) {
+    // Pixel-crisp shader-drawn solid block (■)
+    vec2 d = abs(v_cellUv - 0.5);
+    glyphAlpha = step(max(d.x, d.y), 0.41);
+  } else {
+    glyphAlpha = texture(u_atlasTex, v_uv).a;
+  }
   if ((v_flags & 131072u) != 0u) {
     glyphAlpha = 1.0 - glyphAlpha;
   }
@@ -154,6 +172,7 @@ uniform vec4  u_fgColor;
 uniform vec4  u_bgColor;
 
 out vec2 v_uv;
+out vec2 v_cellUv;
 out vec4 v_uvBounds;
 out vec4 v_fgColor;
 out vec4 v_bgColor;
@@ -195,6 +214,7 @@ void main() {
   if (glyphIdx < 0 || glyphIdx >= 128 || (glyphIdx == 0 && u_firstRampIsSpace > 0.5)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     v_uv = vec2(0.0);
+    v_cellUv = vec2(0.0);
     v_uvBounds = vec4(0.0);
     v_fgColor = vec4(0.0);
     v_bgColor = vec4(0.0);
@@ -222,6 +242,7 @@ void main() {
   }
 
   v_uv = glyphUvRect.xy + a_corner * glyphUvRect.zw;
+  v_cellUv = a_corner;
   v_uvBounds = vec4(glyphUvRect.xy, glyphUvRect.xy + glyphUvRect.zw);
   v_fgColor = vec4(fgRgb, u_fgColor.a * alpha);
   v_bgColor = vec4(u_bgColor.rgb, 0.0);
@@ -477,7 +498,30 @@ export class Canvas2DRenderer {
 
       const x0 = Math.round(this.xPx[i] ?? 0);
       const y0 = Math.round(this.yPx[i] ?? 0);
+      const cellFlags = this.flags[i] ?? 0;
       const code = ch.length === 1 ? ch.charCodeAt(0) : -1;
+
+      if ((cellFlags & CELL_FLAG_SHAPE_SOLID_BLOCK) !== 0) {
+        const inset = Math.max(1, Math.round(cellW * 0.09));
+        const bw = Math.max(1, cellW - inset * 2);
+        const bh = Math.max(1, cellH - inset * 2);
+        ctx.fillRect(x0 + inset, y0 + inset, bw, bh);
+        i += 1;
+        continue;
+      }
+
+      if ((cellFlags & CELL_FLAG_SHAPE_HOLLOW_SQUARE) !== 0) {
+        const inset = Math.max(1, Math.round(cellW * 0.09));
+        const bw = Math.max(2, cellW - inset * 2);
+        const bh = Math.max(2, cellH - inset * 2);
+        const stroke = Math.max(1, Math.round(cellW * 0.24));
+        ctx.fillRect(x0 + inset, y0 + inset, bw, stroke);
+        ctx.fillRect(x0 + inset, y0 + inset + bh - stroke, bw, stroke);
+        ctx.fillRect(x0 + inset, y0 + inset, stroke, bh);
+        ctx.fillRect(x0 + inset + bw - stroke, y0 + inset, stroke, bh);
+        i += 1;
+        continue;
+      }
 
       if (code >= 0x2800 && code <= 0x28ff) {
         const mask = code - 0x2800;
@@ -507,7 +551,12 @@ export class Canvas2DRenderer {
       while (nextIdx < this.cellCount) {
         const nCh = this.chars[nextIdx] ?? ' ';
         const nCode = nCh.length === 1 ? nCh.charCodeAt(0) : -1;
-        if (nCh === ' ' || (nCode >= 0x2800 && nCode <= 0x28ff)) break;
+        const nFlags = this.flags[nextIdx] ?? 0;
+        if (
+          nCh === ' ' ||
+          (nCode >= 0x2800 && nCode <= 0x28ff) ||
+          (nFlags & (CELL_FLAG_SHAPE_HOLLOW_SQUARE | CELL_FLAG_SHAPE_SOLID_BLOCK)) !== 0
+        ) break;
 
         const nY = Math.round(this.yPx[nextIdx] ?? 0);
         const nX = Math.round(this.xPx[nextIdx] ?? 0);

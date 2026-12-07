@@ -9,6 +9,8 @@ export const INSTANCE_STRIDE_FLOATS = 7;
 export const CELL_FLAG_ROTATE_QUAD = 1 << 16;
 export const CELL_FLAG_INVERT_GLYPH = 1 << 17;
 export const CELL_FLAG_EDGE_EMPHASIS = 1 << 18;
+export const CELL_FLAG_SHAPE_HOLLOW_SQUARE = 1 << 19;
+export const CELL_FLAG_SHAPE_SOLID_BLOCK = 1 << 20;
 
 export type AtlasFilterMode = 'linear' | 'nearest';
 export type DitherMode = 'none' | 'bayer4' | 'bayer8';

@@ -88,12 +88,19 @@ export interface Vec2ControlSchema extends BaseControlSchema {
   readonly default: readonly [number, number];
 }
 
+export interface TextControlSchema extends BaseControlSchema {
+  readonly kind: 'text';
+  readonly default: string;
+  readonly placeholder?: string;
+}
+
 export type UniformControlSchema =
   | SliderControlSchema
   | ColorControlSchema
   | SelectControlSchema
   | ToggleControlSchema
-  | Vec2ControlSchema;
+  | Vec2ControlSchema
+  | TextControlSchema;
 
 /** Alias for declarative inspector controls in Phase 3+ plugins. */
 export type UniformControl = UniformControlSchema;
@@ -109,7 +116,9 @@ export type UniformValueFor<TControl extends UniformControlSchema> =
           ? boolean
           : TControl extends Vec2ControlSchema
             ? readonly [number, number]
-            : never;
+            : TControl extends TextControlSchema
+              ? string
+              : never;
 
 export type UniformValue = number | string | boolean | readonly [number, number];
 
@@ -143,6 +152,19 @@ export interface RealtimeProcessorInput {
   readonly params: Readonly<Record<string, UniformValue>>;
   /** Global Studio grading state (`CRT / Grading` drawer). */
   readonly grading?: MediaGradingParams;
+  /** Monotonic playback time in seconds for animated filters. */
+  readonly timeSec?: number;
+  /** Elapsed reveal time in seconds since reveal start/replay. */
+  readonly revealTimeSec?: number;
+  /** Normalized pointer `[normX, normY, isActive, speed]`. */
+  readonly pointer?: readonly [number, number, number, number];
+  /** Viewport dimensions in CSS pixels (for pointer distance in px). */
+  readonly viewportCssWidth?: number;
+  readonly viewportCssHeight?: number;
+  /** When true, skip reveal/breathing animations and render static frame. */
+  readonly reducedMotion?: boolean;
+  /** Per-engine state map so multiple canvas instances never share temporal buffers. */
+  readonly stateMap?: Map<string, unknown>;
 }
 
 export interface RealtimeStyleOutput extends CellFieldOutput {
@@ -164,6 +186,8 @@ export interface RealtimeStylePlugin<
   readonly defaultRamp: DefaultRampSpec;
   readonly uniformSchema: TSchema;
   readonly supportsDirectionalGlyphs?: boolean;
+  /** Forces strict 1:1 square glyph cells in the atlas and grid layout. */
+  readonly squareCells?: boolean;
   /** Sub-sampling factor per cell (e.g., [2, 4] for Unicode Braille). */
   readonly subSampleFactor?: readonly [number, number];
   readonly process: (input: RealtimeProcessorInput) => RealtimeStyleOutput;

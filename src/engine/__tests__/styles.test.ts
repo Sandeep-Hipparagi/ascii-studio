@@ -30,6 +30,7 @@ import {
 import { BayerDitherStyle } from '../realtime/styles/BayerDitherStyle';
 import { BrailleHighResStyle } from '../realtime/styles/BrailleHighResStyle';
 import { ClassicDensityStyle } from '../realtime/styles/ClassicDensityStyle';
+import { PosterGlyphStyle } from '../realtime/styles/PosterGlyphStyle';
 import { SobelEdgeStyle } from '../realtime/styles/SobelEdgeStyle';
 
 describe('StyleRegistry & Plugin Schema Validation', () => {
@@ -38,10 +39,12 @@ describe('StyleRegistry & Plugin Schema Validation', () => {
     const generative = listStylesByMode('generative');
     const all = styleRegistry.listAllStyles();
 
-    expect(realtime.length).toBeGreaterThanOrEqual(4);
+    expect(realtime.length).toBeGreaterThanOrEqual(5);
     expect(generative.length).toBeGreaterThanOrEqual(5);
+    expect(getStyleById('poster-glyph')).toBeDefined();
     expect(getStyleById('audio-spectral')).toBeDefined();
     expect(all.length).toBe(realtime.length + generative.length);
+    expect(all.length).toBeGreaterThanOrEqual(10);
     expect(COLOR_PALETTE_PRESETS.length).toBeGreaterThanOrEqual(6);
 
     for (const plugin of all) {
@@ -87,6 +90,8 @@ describe('StyleRegistry & Plugin Schema Validation', () => {
         } else if (control.kind === 'color') {
           expect(typeof def).toBe('string');
           expect(def as string).toMatch(/^#[0-9a-fA-F]{6}$/);
+        } else if (control.kind === 'text') {
+          expect(typeof def).toBe('string');
         }
       }
     }
@@ -511,6 +516,7 @@ describe('Curated Sample Assets & Real-Time Style Mappings', () => {
       'sobel-edge': '/samples/hasta-mudra-silver.jpg',
       'bayer-dither': '/samples/odissi-trio.jpg',
       'braille-highres': '/samples/classical-gaze.jpg',
+      'poster-glyph': '/samples/classical-gaze.jpg',
     });
 
     for (const plugin of listStylesByMode('realtime')) {
@@ -522,5 +528,140 @@ describe('Curated Sample Assets & Real-Time Style Mappings', () => {
       expect(asset?.src).toBe(samplePath);
       expect(asset?.category).toBe('image');
     }
+  });
+});
+
+describe('PosterGlyphStyle 5-Band Posterisation, Hysteresis & Reveal', () => {
+  it('maps 5 luminance bands to . K | ▫ ■ with strict square cells and monochrome white RGB', () => {
+    const cols = 5;
+    const rows = 1;
+    const rgba = new Uint8ClampedArray(cols * rows * 4);
+    const levels = [0, 75, 128, 172, 255];
+    for (let c = 0; c < cols; c += 1) {
+      const v = levels[c] ?? 0;
+      rgba[c * 4] = v;
+      rgba[c * 4 + 1] = v;
+      rgba[c * 4 + 2] = v;
+      rgba[c * 4 + 3] = 255;
+    }
+
+    const stateMap = new Map<string, unknown>();
+    const out = PosterGlyphStyle.process({
+      cols,
+      rows,
+      rgba,
+      params: {
+        ...getDefaultParams(PosterGlyphStyle),
+        reveal: 'none',
+        breathing: false,
+        pointerFx: false,
+      },
+      stateMap,
+    });
+
+    expect(PosterGlyphStyle.squareCells).toBe(true);
+    expect(out.glyphs).toEqual(['.', 'K', '|', '▫', '■']);
+    expect(out.rgb?.[0]).toBe(255);
+    expect(out.rgb?.[1]).toBe(255);
+    expect(out.rgb?.[2]).toBe(255);
+  });
+
+  it('prevents band chatter near thresholds via hysteresis and EMA smoothing', () => {
+    const cols = 2;
+    const rows = 1;
+    const makeRgba = (v0: number, v1: number) =>
+      new Uint8ClampedArray([
+        v0, v0, v0, 255,
+        v1, v1, v1, 255,
+      ]);
+    const stateMap = new Map<string, unknown>();
+    const baseParams = {
+      ...getDefaultParams(PosterGlyphStyle),
+      contrast: 1.0,
+      gamma: 1.0,
+      hysteresis: 0.04,
+      smoothing: 0.35,
+      reveal: 'none',
+      breathing: false,
+      pointerFx: false,
+    };
+
+    // Anchor cell 0 at 0 (band 0 = '.') and cell 1 at 255 (band 4 = '■')
+    // Then test cell 0 oscillating slightly around 0.20 boundary (51 +/- 4)
+    const first = PosterGlyphStyle.process({
+      cols,
+      rows,
+      rgba: makeRgba(45, 255),
+      params: baseParams,
+      stateMap,
+    });
+    expect(first.glyphs?.[0]).toBe('.');
+
+    // Small bump just over 0.20 (54/255 = 0.212) must remain '.' due to EMA + hysteresis
+    const second = PosterGlyphStyle.process({
+      cols,
+      rows,
+      rgba: makeRgba(54, 255),
+      params: baseParams,
+      stateMap,
+    });
+    expect(second.glyphs?.[0]).toBe('.');
+  });
+
+  it('resolves wipe-up reveal from "." at t=0 to final tone at t=revealDuration and steps up near pointer', () => {
+    const cols = 3;
+    const rows = 3;
+    const rgba = new Uint8ClampedArray(cols * rows * 4);
+    for (let i = 0; i < cols * rows; i += 1) {
+      const v = i === 0 ? 0 : 255;
+      rgba[i * 4] = v;
+      rgba[i * 4 + 1] = v;
+      rgba[i * 4 + 2] = v;
+      rgba[i * 4 + 3] = 255;
+    }
+
+    const stateMap = new Map<string, unknown>();
+    const params = {
+      ...getDefaultParams(PosterGlyphStyle),
+      breathing: false,
+      pointerFx: true,
+      reveal: 'wipe-up',
+      revealDuration: 1.2,
+    };
+
+    const atStart = PosterGlyphStyle.process({
+      cols,
+      rows,
+      rgba,
+      params,
+      revealTimeSec: 0,
+      stateMap,
+    });
+    expect(atStart.glyphs?.every((g) => g === '.')).toBe(true);
+
+    const settled = PosterGlyphStyle.process({
+      cols,
+      rows,
+      rgba,
+      params,
+      revealTimeSec: 1.5,
+      stateMap,
+    });
+    expect(settled.glyphs?.[0]).toBe('.');
+    expect(settled.glyphs?.[4]).toBe('■');
+
+    // Pointer hovering right over cell (0,0) steps band 0 ('.') up to band 1 ('K')
+    const hovered = PosterGlyphStyle.process({
+      cols,
+      rows,
+      rgba,
+      params,
+      revealTimeSec: 1.5,
+      pointer: [0.05, 0.05, 1, 0],
+      viewportCssWidth: 33,
+      viewportCssHeight: 33,
+      stateMap,
+    });
+    expect(hovered.glyphs?.[0]).toBe('K');
   });
 });

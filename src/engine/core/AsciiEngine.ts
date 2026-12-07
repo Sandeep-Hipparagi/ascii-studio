@@ -21,6 +21,8 @@ import { WebGLInstancedRenderer } from './WebGLInstancedRenderer';
 import {
   CELL_FLAG_EDGE_EMPHASIS,
   CELL_FLAG_INVERT_GLYPH,
+  CELL_FLAG_SHAPE_HOLLOW_SQUARE,
+  CELL_FLAG_SHAPE_SOLID_BLOCK,
   type AsciiEngineSnapshot,
   type AtlasFilterMode,
   type CellBuffer,
@@ -114,6 +116,19 @@ export class AsciiEngine {
 
   private realtimeParams: Record<string, UniformValue> = {};
   private generativeParams: Record<string, UniformValue> = {};
+  private readonly pluginStateMap = new Map<string, unknown>();
+  private cachedRealtimeSample: {
+    cols: number;
+    rows: number;
+    sampleW: number;
+    sampleH: number;
+    rgba: Uint8ClampedArray;
+  } | null = null;
+  private prevNonSquareFontSize = 12;
+  private realtimeElapsedSec = 0;
+  private revealElapsedSec = 0;
+  private reducedMotion = false;
+  private pointerHover = false;
   private simSeed = 1337;
   private simAccumulatorSec = 0;
   private elapsedGenSec = 0;
@@ -276,8 +291,15 @@ export class AsciiEngine {
       }
       this.realtimeParams = defaults;
       this.setRamp(this.activeRealtimePlugin.defaultRamp, false);
+      if (this.activeRealtimePlugin.squareCells && typeof defaults.cellSize === 'number') {
+        this.atlas.updateTypography(defaults.cellSize, this.dpr);
+      }
+      this.revealElapsedSec = 0;
+      this.pluginStateMap.clear();
+      this.cachedRealtimeSample = null;
       this.media.markDirty();
       this.markDirty();
+      this.syncScheduler();
       this.scheduleUiNotify();
       return;
     }
@@ -303,12 +325,15 @@ export class AsciiEngine {
     this.rdWorkerBridge?.dispose();
     this.rdWorkerBridge = null;
     this.workerSim = null;
+    this.cachedRealtimeSample = null;
+    this.pluginStateMap.clear();
+    this.revealElapsedSec = 0;
 
     this.media.setInput(input);
     this.activeSampleId = sampleId;
     this.pausedVideoOnModeSwitch = false;
     this.mediaRevision += 1;
-    this.isPlaying = this.media.isContinuousMedia();
+    this.isPlaying = this.media.isContinuousMedia() || this.shouldAnimatePosterEffects();
     this.markDirty();
     this.syncScheduler();
     this.scheduleUiNotify();
@@ -329,6 +354,11 @@ export class AsciiEngine {
     plugin: RealtimeStylePlugin,
     initialParams?: Readonly<Record<string, UniformValue>>
   ): void {
+    const wasSquare = this.atlas.isSquareCells();
+    if (!wasSquare) {
+      this.prevNonSquareFontSize = this.atlas.getMetrics().fontSizeCssPx;
+    }
+
     this.sourceKind = 'media';
     this.activePlugin = null;
     this.activeRealtimePlugin = plugin;
@@ -336,6 +366,10 @@ export class AsciiEngine {
     this.rdWorkerBridge?.dispose();
     this.rdWorkerBridge = null;
     this.workerSim = null;
+    this.pluginStateMap.clear();
+    this.cachedRealtimeSample = null;
+    this.realtimeElapsedSec = 0;
+    this.revealElapsedSec = 0;
 
     const defaults: Record<string, UniformValue> = {};
     for (const control of plugin.uniformSchema) {
@@ -343,6 +377,14 @@ export class AsciiEngine {
     }
     this.realtimeParams = defaults;
     this.setRamp(plugin.defaultRamp, false);
+
+    const wantsSquare = Boolean(plugin.squareCells);
+    this.atlas.setSquareCells(wantsSquare);
+    if (wantsSquare && typeof defaults.cellSize === 'number') {
+      this.atlas.updateTypography(defaults.cellSize, this.dpr);
+    } else if (!wantsSquare && wasSquare) {
+      this.atlas.updateTypography(this.prevNonSquareFontSize, this.dpr);
+    }
 
     if (plugin.subSampleFactor?.[0] === 2 && plugin.subSampleFactor?.[1] === 4) {
       this.atlas.ensureBrailleRange();
@@ -354,7 +396,7 @@ export class AsciiEngine {
       void video.play().catch(() => {});
       this.isPlaying = true;
     } else {
-      this.isPlaying = this.media.isContinuousMedia();
+      this.isPlaying = this.media.isContinuousMedia() || this.shouldAnimatePosterEffects();
     }
     this.media.markDirty();
     this.markDirty();
@@ -372,9 +414,16 @@ export class AsciiEngine {
       this.pausedVideoOnModeSwitch = true;
     }
 
+    if (this.atlas.isSquareCells()) {
+      this.atlas.setSquareCells(false);
+      this.atlas.updateTypography(this.prevNonSquareFontSize, this.dpr);
+    }
+
     this.sourceKind = 'generative';
     this.activeRealtimePlugin = null;
     this.activePlugin = plugin;
+    this.pluginStateMap.clear();
+    this.cachedRealtimeSample = null;
     this.disposeGlslRunner();
     this.rdWorkerBridge?.dispose();
     this.rdWorkerBridge = null;
@@ -409,12 +458,45 @@ export class AsciiEngine {
   public updateUniform(id: string, value: UniformValue): void {
     if (this.sourceKind === 'media' && this.activeRealtimePlugin) {
       this.realtimeParams = { ...this.realtimeParams, [id]: value };
+      if (id === 'cellSize' && typeof value === 'number') {
+        this.atlas.updateTypography(value, this.dpr);
+        this.cachedRealtimeSample = null;
+      }
+      if (id === 'reveal') {
+        this.revealElapsedSec = 0;
+      }
       this.media.markDirty();
       this.markDirty();
+      this.syncScheduler();
       this.scheduleUiNotify();
       return;
     }
     this.setGenerativeParam(id, value);
+  }
+
+  public replayReveal(): void {
+    this.revealElapsedSec = 0;
+    this.media.markDirty();
+    this.markDirty();
+    this.syncScheduler();
+  }
+
+  public setReducedMotion(enabled: boolean): void {
+    if (this.reducedMotion === enabled) return;
+    this.reducedMotion = enabled;
+    this.media.markDirty();
+    this.markDirty();
+    this.syncScheduler();
+  }
+
+  public setPointerHover(hovering: boolean, normX?: number, normY?: number): void {
+    this.pointerHover = hovering;
+    if (normX !== undefined && normY !== undefined) {
+      this.pointerState = [normX, normY, this.pointerState[2], this.pointerState[3]];
+    }
+    if (this.activeRealtimePlugin?.id === 'poster-glyph' && !this.reducedMotion) {
+      this.markDirty();
+    }
   }
 
   public setGenerativeParam(id: string, value: UniformValue): void {
@@ -631,6 +713,8 @@ export class AsciiEngine {
     this.isPlaying = false;
     this.cancelLoops();
     this.elapsedGenSec = elapsedSec;
+    this.realtimeElapsedSec = elapsedSec;
+    this.revealElapsedSec = elapsedSec;
     this.frameCounter += 1;
     this.dirty = false;
     return this.renderStep(performance.now(), dtSec, true);
@@ -764,6 +848,8 @@ export class AsciiEngine {
     this.disposeGlslRunner();
     this.rdWorkerBridge?.dispose();
     this.rdWorkerBridge = null;
+    this.pluginStateMap.clear();
+    this.cachedRealtimeSample = null;
     this.media.dispose();
     this.atlas.dispose();
     this.renderer.dispose();
@@ -772,10 +858,26 @@ export class AsciiEngine {
 
   // --- Internal Frame Loop & Pipeline Execution ---
 
+  private shouldAnimatePosterEffects(): boolean {
+    if (this.reducedMotion || this.activeRealtimePlugin?.id !== 'poster-glyph') {
+      return false;
+    }
+    const reveal = this.realtimeParams.reveal;
+    const revealDur =
+      typeof this.realtimeParams.revealDuration === 'number'
+        ? this.realtimeParams.revealDuration
+        : 1.2;
+    const revealActive =
+      reveal !== 'none' && this.revealElapsedSec < revealDur + 0.25;
+    const breathing = this.realtimeParams.breathing !== false;
+    return revealActive || breathing;
+  }
+
   private shouldRunContinuousLoop(): boolean {
     if (!this.isPlaying) return false;
     if (this.sourceKind === 'generative') return this.activePlugin !== null;
-    return this.media.isContinuousMedia();
+    if (this.media.isContinuousMedia()) return true;
+    return this.shouldAnimatePosterEffects();
   }
 
   private syncScheduler(): void {
@@ -863,10 +965,15 @@ export class AsciiEngine {
     let cellField: (CellFieldOutput & Partial<RealtimeStyleOutput>) | null = null;
 
     if (this.sourceKind === 'media') {
+      if (this.isPlaying && dtSec > 0) {
+        this.realtimeElapsedSec += dtSec;
+        this.revealElapsedSec += dtSec;
+      }
+
       if (this.activeRealtimePlugin) {
         const subX = this.activeRealtimePlugin.subSampleFactor?.[0] ?? 1;
         const subY = this.activeRealtimePlugin.subSampleFactor?.[1] ?? 1;
-        const sample = this.media.sampleDownsampledRgba(
+        let sample = this.media.sampleDownsampledRgba(
           viewW,
           viewH,
           metrics,
@@ -875,6 +982,39 @@ export class AsciiEngine {
           subY,
           force
         );
+
+        const isPoster = this.activeRealtimePlugin.id === 'poster-glyph';
+        if (sample && isPoster) {
+          // Copy sample pixels so static-image reveal/breathing passes reuse cached buffer
+          if (
+            !this.cachedRealtimeSample ||
+            this.cachedRealtimeSample.rgba.length !== sample.rgba.length
+          ) {
+            this.cachedRealtimeSample = {
+              cols: sample.cols,
+              rows: sample.rows,
+              sampleW: sample.sampleW,
+              sampleH: sample.sampleH,
+              rgba: new Uint8ClampedArray(sample.rgba),
+            };
+          } else {
+            this.cachedRealtimeSample.cols = sample.cols;
+            this.cachedRealtimeSample.rows = sample.rows;
+            this.cachedRealtimeSample.sampleW = sample.sampleW;
+            this.cachedRealtimeSample.sampleH = sample.sampleH;
+            this.cachedRealtimeSample.rgba.set(sample.rgba);
+          }
+        } else if (
+          !sample &&
+          isPoster &&
+          this.cachedRealtimeSample &&
+          this.cachedRealtimeSample.cols === cols &&
+          this.cachedRealtimeSample.rows === rows &&
+          (force || this.shouldAnimatePosterEffects() || this.pointerHover)
+        ) {
+          sample = this.cachedRealtimeSample;
+        }
+
         if (!sample) return false;
         const { rgba: gradedRgba, params: effectiveParams } = this.prepareRealtimePassInput(
           this.activeRealtimePlugin,
@@ -888,6 +1028,18 @@ export class AsciiEngine {
           subSampleHeight: sample.sampleH,
           params: effectiveParams,
           grading: this.grading,
+          timeSec: this.realtimeElapsedSec,
+          revealTimeSec: this.revealElapsedSec,
+          pointer: [
+            this.pointerState[0],
+            this.pointerState[1],
+            this.pointerHover || this.pointerState[2] > 0.5 ? 1 : 0,
+            this.pointerState[3],
+          ],
+          viewportCssWidth: this.viewportCssW,
+          viewportCssHeight: this.viewportCssH,
+          reducedMotion: this.reducedMotion,
+          stateMap: this.pluginStateMap,
         });
       } else {
         cellField = this.media.processFrame(
@@ -938,7 +1090,12 @@ export class AsciiEngine {
 
     this.lastCellOutput = cellField;
     this.submitCellsToBatcher(cellField, metrics);
-    const bg = this.palette.bgRgba;
+    const bg =
+      this.sourceKind === 'media' &&
+      this.activeRealtimePlugin?.id === 'poster-glyph' &&
+      this.palette.colorMode === 'source'
+        ? ([0, 0, 0, 255] as const)
+        : this.palette.bgRgba;
     const backdropSurface =
       this.sourceKind === 'media' && (this.postFx.backdropOpacity ?? 0) > 0.001
         ? this.media.getBlurredBackdropSurface(viewW, viewH, this.grading.fitMode)
@@ -1010,6 +1167,12 @@ export class AsciiEngine {
     }
 
     if (ch === ' ') return null;
+
+    if (ch === '▫' || ch === '□') {
+      flags |= CELL_FLAG_SHAPE_HOLLOW_SQUARE;
+    } else if (ch === '■' || ch === '█') {
+      flags |= CELL_FLAG_SHAPE_SOLID_BLOCK;
+    }
 
     const [fgDefR, fgDefG, fgDefB, fgDefA] = this.palette.fgRgba;
     const [bgR, bgG, bgB] = this.palette.bgRgba;
@@ -1583,16 +1746,19 @@ void main() {
     readonly params: Readonly<Record<string, UniformValue>>;
   } {
     let hasContrast = false;
+    let hasGamma = false;
     let hasAutoLevels = false;
     let hasInvert = false;
     for (const control of plugin.uniformSchema) {
       if (control.id === 'contrast') hasContrast = true;
+      else if (control.id === 'gamma') hasGamma = true;
       else if (control.id === 'autoLevels') hasAutoLevels = true;
       else if (control.id === 'invert') hasInvert = true;
     }
 
     const rgba = this.applyGlobalGradingToRgba(srcRgba, {
       skipContrast: hasContrast,
+      skipGamma: hasGamma,
       skipAutoLevels: hasAutoLevels,
       skipInvert: hasInvert,
     });
@@ -1605,7 +1771,11 @@ void main() {
     if (hasContrast && Math.abs(this.grading.contrast) > 1e-4) {
       const base =
         typeof effectiveParams.contrast === 'number' ? effectiveParams.contrast : 0;
-      effectiveParams.contrast = Math.max(-0.95, Math.min(0.95, base + this.grading.contrast));
+      if (plugin.id === 'poster-glyph') {
+        effectiveParams.contrast = Math.max(0.5, Math.min(2.5, base + this.grading.contrast));
+      } else {
+        effectiveParams.contrast = Math.max(-0.95, Math.min(0.95, base + this.grading.contrast));
+      }
     }
     if (hasAutoLevels && this.grading.autoLevels) {
       effectiveParams.autoLevels = true;
@@ -1621,13 +1791,14 @@ void main() {
     src: Uint8ClampedArray,
     options: {
       readonly skipContrast?: boolean;
+      readonly skipGamma?: boolean;
       readonly skipAutoLevels?: boolean;
       readonly skipInvert?: boolean;
     } = {}
   ): Uint8ClampedArray {
     const brightness = this.grading.brightness;
     const contrast = options.skipContrast ? 0 : this.grading.contrast;
-    const gamma = this.grading.gamma;
+    const gamma = options.skipGamma ? 1 : this.grading.gamma;
     const autoLevels = options.skipAutoLevels ? false : this.grading.autoLevels;
     const invert = options.skipInvert ? false : this.grading.invert;
     const { autoLevelsLowPct, autoLevelsHighPct } = this.grading;

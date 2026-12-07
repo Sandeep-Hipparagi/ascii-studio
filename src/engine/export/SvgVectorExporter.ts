@@ -156,6 +156,38 @@ export function exportSvg(
       }
 
       const code = rawCh.length === 1 ? rawCh.charCodeAt(0) : -1;
+      if (rawCh === '■' || rawCh === '█') {
+        const insetX = cellW * 0.09;
+        const insetY = cellH * 0.09;
+        const x = (c * cellW + insetX).toFixed(2);
+        const yRect = (yTop + insetY).toFixed(2);
+        const wRect = Math.max(0.5, cellW - insetX * 2).toFixed(2);
+        const hRect = Math.max(0.5, cellH - insetY * 2).toFixed(2);
+        rects.push(
+          `<rect x="${x}" y="${yRect}" width="${wRect}" height="${hRect}" fill="${rgbaToCss(fgR, fgG, fgB, fgA)}"/>`
+        );
+        c += 1;
+        continue;
+      }
+
+      if (rawCh === '▫' || rawCh === '□') {
+        const insetX = cellW * 0.09;
+        const insetY = cellH * 0.09;
+        const outerW = Math.max(1, cellW - insetX * 2);
+        const outerH = Math.max(1, cellH - insetY * 2);
+        const stroke = Math.max(0.5, Math.min(outerW, outerH) * 0.28);
+        const fillCss = rgbaToCss(fgR, fgG, fgB, fgA);
+        const x = (c * cellW + insetX + stroke * 0.5).toFixed(2);
+        const yRect = (yTop + insetY + stroke * 0.5).toFixed(2);
+        const wRect = Math.max(0.5, outerW - stroke).toFixed(2);
+        const hRect = Math.max(0.5, outerH - stroke).toFixed(2);
+        rects.push(
+          `<rect x="${x}" y="${yRect}" width="${wRect}" height="${hRect}" fill="none" stroke="${fillCss}" stroke-width="${stroke.toFixed(2)}"/>`
+        );
+        c += 1;
+        continue;
+      }
+
       if (code >= 0x2800 && code <= 0x28ff) {
         const mask = code - 0x2800;
         if (mask !== 0) {
@@ -189,6 +221,10 @@ export function exportSvg(
         const nCode = nCh.length === 1 ? nCh.charCodeAt(0) : -1;
         if (
           nCh === ' ' ||
+          nCh === '■' ||
+          nCh === '█' ||
+          nCh === '▫' ||
+          nCh === '□' ||
           (nCode >= 0x2800 && nCode <= 0x28ff) ||
           (fgRgba[n4 + 3] ?? 255) <= 0 ||
           (fgRgba[n4] ?? 240) !== fgR ||

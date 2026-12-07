@@ -13,6 +13,7 @@ export interface GlyphAtlasOptions {
   readonly maxAtlasSize?: number;
   readonly paddingPx?: number;
   readonly filterMode?: AtlasFilterMode;
+  readonly squareCells?: boolean;
 }
 
 interface DirtyRect {
@@ -74,7 +75,8 @@ function drawGlyphBitmap(
   originY: number,
   cellWidthPx: number,
   cellHeightPx: number,
-  fontSpec: string
+  fontSpec: string,
+  squareCells = false
 ): void {
   const code = char.length === 1 ? char.charCodeAt(0) : -1;
   ctx.fillStyle = '#ffffff';
@@ -104,6 +106,25 @@ function drawGlyphBitmap(
   }
 
   ctx.font = fontSpec;
+  if (squareCells) {
+    // Center glyphs inside strict square cells using measured bounding box so
+    // punctuation (e.g. `.`) and letters (`K`, `|`) sit balanced in the cell.
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    const measured = ctx.measureText(char);
+    const ascent = measured.actualBoundingBoxAscent ?? 0;
+    const descent = measured.actualBoundingBoxDescent ?? 0;
+    const cx = originX + cellWidthPx * 0.5;
+    if (ascent + descent > 0) {
+      const cy = originY + cellHeightPx * 0.5 + (ascent - descent) * 0.5;
+      ctx.fillText(char, cx, cy);
+    } else {
+      ctx.textBaseline = 'middle';
+      ctx.fillText(char, cx, originY + cellHeightPx * 0.5);
+    }
+    return;
+  }
+
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
   ctx.fillText(char, originX, originY);
@@ -144,6 +165,7 @@ export class GlyphAtlas {
   private fontSizeCssPx: number;
   private dpr: number;
   private filterMode: AtlasFilterMode;
+  private squareCells: boolean;
 
   private atlasWidth: number;
   private atlasHeight: number;
@@ -172,6 +194,7 @@ export class GlyphAtlas {
     this.maxAtlasSize = Math.min(2048, Math.max(256, options.maxAtlasSize ?? DEFAULT_MAX_ATLAS_SIZE));
     this.paddingPx = Math.max(1, options.paddingPx ?? DEFAULT_PADDING_PX);
     this.filterMode = options.filterMode ?? 'linear';
+    this.squareCells = Boolean(options.squareCells);
 
     this.atlasWidth = this.maxAtlasSize;
     this.atlasHeight = this.maxAtlasSize;
@@ -216,6 +239,17 @@ export class GlyphAtlas {
 
   public getFilterMode(): AtlasFilterMode {
     return this.filterMode;
+  }
+
+  public isSquareCells(): boolean {
+    return this.squareCells;
+  }
+
+  public setSquareCells(enabled: boolean): boolean {
+    if (this.squareCells === enabled) return false;
+    this.squareCells = enabled;
+    this.reconfigureFontMetrics();
+    return true;
   }
 
   public setFilterMode(mode: AtlasFilterMode): void {
@@ -489,7 +523,8 @@ export class GlyphAtlas {
   }
 
   private buildFontSpec(): string {
-    const px = Math.round(this.fontSizeCssPx * this.dpr * 100) / 100;
+    const scale = this.squareCells ? 0.78 : 1.0;
+    const px = Math.round(this.fontSizeCssPx * this.dpr * scale * 100) / 100;
     return `400 ${px}px ${this.fontFamily}`;
   }
 
@@ -500,27 +535,34 @@ export class GlyphAtlas {
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
 
-    const sample = ctx.measureText('M');
     const physicalFontPx = this.fontSizeCssPx * this.dpr;
-    const measuredAdvance = sample.width > 0 ? sample.width : physicalFontPx * 0.6;
+    if (this.squareCells) {
+      const sidePx = Math.max(4, Math.round(physicalFontPx));
+      this.cellWidthPx = sidePx;
+      this.cellHeightPx = sidePx;
+      this.ascentPx = Math.round(sidePx * 0.82 * 100) / 100;
+    } else {
+      const sample = ctx.measureText('M');
+      const measuredAdvance = sample.width > 0 ? sample.width : physicalFontPx * 0.6;
 
-    const ascent = sample.fontBoundingBoxAscent ?? 0;
-    const descent = sample.fontBoundingBoxDescent ?? 0;
-    const measuredLineHeight =
-      ascent + descent > 0 ? ascent + descent : physicalFontPx * 1.2;
+      const ascent = sample.fontBoundingBoxAscent ?? 0;
+      const descent = sample.fontBoundingBoxDescent ?? 0;
+      const measuredLineHeight =
+        ascent + descent > 0 ? ascent + descent : physicalFontPx * 1.2;
 
-    this.cellWidthPx = Math.max(4, Math.round(measuredAdvance));
-    this.cellHeightPx = Math.max(4, Math.round(measuredLineHeight));
+      this.cellWidthPx = Math.max(4, Math.round(measuredAdvance));
+      this.cellHeightPx = Math.max(4, Math.round(measuredLineHeight));
 
-    ctx.textBaseline = 'alphabetic';
-    const alphaSample = ctx.measureText('M');
-    ctx.textBaseline = 'top';
-    const rawAscent = alphaSample.fontBoundingBoxAscent ?? 0;
-    const fallbackAscent = this.cellHeightPx * 0.82;
-    this.ascentPx =
-      rawAscent > 0
-        ? Math.min(this.cellHeightPx, Math.max(this.cellHeightPx * 0.5, Math.round(rawAscent * 100) / 100))
-        : Math.round(fallbackAscent * 100) / 100;
+      ctx.textBaseline = 'alphabetic';
+      const alphaSample = ctx.measureText('M');
+      ctx.textBaseline = 'top';
+      const rawAscent = alphaSample.fontBoundingBoxAscent ?? 0;
+      const fallbackAscent = this.cellHeightPx * 0.82;
+      this.ascentPx =
+        rawAscent > 0
+          ? Math.min(this.cellHeightPx, Math.max(this.cellHeightPx * 0.5, Math.round(rawAscent * 100) / 100))
+          : Math.round(fallbackAscent * 100) / 100;
+    }
 
     this.slotWidthPx = Math.max(4, this.cellWidthPx + 2 * this.paddingPx);
     this.slotHeightPx = Math.max(4, this.cellHeightPx + 2 * this.paddingPx);
@@ -549,7 +591,8 @@ export class GlyphAtlas {
       slotY + this.paddingPx,
       this.cellWidthPx,
       this.cellHeightPx,
-      this.buildFontSpec()
+      this.buildFontSpec(),
+      this.squareCells
     );
   }
 

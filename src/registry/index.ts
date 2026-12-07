@@ -12,6 +12,7 @@ import { ReactionDiffusionStyle } from '../engine/generative/ReactionDiffusionSt
 import { BayerDitherStyle } from '../engine/realtime/styles/BayerDitherStyle';
 import { BrailleHighResStyle } from '../engine/realtime/styles/BrailleHighResStyle';
 import { ClassicDensityStyle } from '../engine/realtime/styles/ClassicDensityStyle';
+import { PosterGlyphStyle } from '../engine/realtime/styles/PosterGlyphStyle';
 import { SobelEdgeStyle } from '../engine/realtime/styles/SobelEdgeStyle';
 import type {
   ColorPalettePreset,
@@ -151,12 +152,13 @@ export class StyleRegistry {
 
 export const styleRegistry = StyleRegistry.getInstance();
 
-// Register built-in styles (4 Real-Time + 5 Generative)
+// Register built-in styles (5 Real-Time + 5 Generative)
 styleRegistry
   .registerStyle(ClassicDensityStyle)
   .registerStyle(SobelEdgeStyle)
   .registerStyle(BayerDitherStyle)
   .registerStyle(BrailleHighResStyle)
+  .registerStyle(PosterGlyphStyle)
   .registerStyle(SimplexFlowField)
   .registerStyle(HarmonicInterference)
   .registerStyle(DomainWarpedPlasma)
