@@ -187,26 +187,12 @@ export function getDefaultParams(
 }
 
 /**
- * Maps numeric quick-switch keys ('1'..'9' -> 0..8, '0' -> 9) to registered style IDs.
+ * Maps numeric quick-switch keys and shortcut hint formatting (re-exported
+ * from `./quickMeta` so thin UI shells stay free of shader/engine code).
  */
-export function resolveQuickStyleId(
-  key: string,
-  styleIds: readonly string[] = styleRegistry.listAllStyles().map((s) => s.id)
-): string | undefined {
-  if (key >= '1' && key <= '9') {
-    return styleIds[Number(key) - 1];
-  }
-  if (key === '0') {
-    return styleIds[9];
-  }
-  return undefined;
-}
-
-/**
- * Derives the studio keyboard legend string dynamically from the number of registered styles.
- */
-export function formatStyleShortcutHint(totalStyles: number): string {
-  if (totalStyles >= 10) return '1–9, 0';
-  if (totalStyles <= 1) return '1';
-  return `1–${totalStyles}`;
-}
+export {
+  REGISTERED_STYLE_COUNT,
+  REGISTERED_STYLE_IDS,
+  formatStyleShortcutHint,
+  resolveQuickStyleId,
+} from './quickMeta';

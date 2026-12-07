@@ -717,7 +717,7 @@ export function StudioViewport({
       )}
 
       {/* Floating Bottom Playback & Input Dock */}
-      <div className="absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-2xl sm:rounded-full border border-zinc-800/90 bg-zinc-900/90 px-2 py-1.5 text-xs text-zinc-200 shadow-2xl backdrop-blur-md">
+      <div className="absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap md:flex-nowrap items-center justify-center gap-1 rounded-2xl sm:rounded-full border border-zinc-800/90 bg-zinc-900/90 px-2 py-1.5 text-xs text-zinc-200 shadow-2xl backdrop-blur-md">
         <button
           type="button"
           onClick={onTogglePlay}

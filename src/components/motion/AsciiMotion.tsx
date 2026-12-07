@@ -16,7 +16,7 @@ import {
   isLowPowerDevice,
   releaseLiveCanvasLease,
 } from '../../engine/core/runtimeProfile';
-import { getStyleById } from '../../registry';
+import { PosterGlyphStyle } from '../../engine/realtime/styles/PosterGlyphStyle';
 import type { UniformValue } from '../../registry/types';
 
 export interface AsciiMotionProps {
@@ -122,6 +122,7 @@ export function AsciiMotion({
 
   const leaseId = useId();
   const [isVisible, setIsVisible] = useState(false);
+  const [hasBeenVisible, setHasBeenVisible] = useState(false);
   const [isTabVisible, setIsTabVisible] = useState(true);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [dataSaver, setDataSaver] = useState(false);
@@ -130,7 +131,9 @@ export function AsciiMotion({
   const [isContextLost, setIsContextLost] = useState(false);
   const [canvasReady, setCanvasReady] = useState(false);
   const [renderFailed, setRenderFailed] = useState(false);
+  const [engineReadyTick, setEngineReadyTick] = useState(0);
   const videoCreatedKeyRef = useRef<string | null>(null);
+  const immediateImgElRef = useRef<HTMLImageElement | null>(null);
 
   // Sync `prefers-reduced-motion` and Data-Saver connection preference
   useEffect(() => {
@@ -158,6 +161,7 @@ export function AsciiMotion({
     const el = containerRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') {
       setIsVisible(true);
+      setHasBeenVisible(true);
       return;
     }
     const observer = new IntersectionObserver(
@@ -165,6 +169,9 @@ export function AsciiMotion({
         for (const entry of entries) {
           if (entry.target === el) {
             setIsVisible(entry.isIntersecting);
+            if (entry.isIntersecting) {
+              setHasBeenVisible(true);
+            }
           }
         }
       },
@@ -193,102 +200,129 @@ export function AsciiMotion({
     };
   }, [animate, dataSaver, isTabVisible, isVisible, leaseId, manualVideoLoad, reducedMotion, src]);
 
-  // Initialize AsciiEngine, ResizeObserver, context-loss listener, and font refresh
+  // Lazily initialize AsciiEngine after idle ONLY once visible so LCP poster paints first
   useEffect(() => {
+    if (!hasBeenVisible) return;
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
 
-    const lowPower = isLowPowerDevice();
-    let engine: AsciiEngine;
-    try {
-      const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-      const rawCellParam =
-        typeof paramsRef.current?.cellSize === 'number' ? paramsRef.current.cellSize : 11.25;
-      const cellParam = lowPower && rawCellParam < 10 ? 10 : rawCellParam;
-      const smallAtlasStyle = style === 'poster-glyph' || style === 'classic-density';
-      engine = new AsciiEngine(canvas, {
-        fontSizeCssPx: cellParam,
-        dpr,
-        maxAtlasSize: smallAtlasStyle ? 512 : 1024,
-        lowPowerMode: lowPower,
-        targetFps: lowPower ? 30 : 0,
-      });
-    } catch {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setRenderFailed(true);
-      return;
-    }
-
-    if (!engine.getSnapshot() || engine.getSnapshot().isContextLost) {
-      engine.dispose();
-      setRenderFailed(true);
-      return;
-    }
-
-    engineRef.current = engine;
-    setRenderFailed(false);
-    setIsContextLost(false);
-
-    const unsubscribeEngine = engine.subscribe(() => {
-      setIsContextLost(engine.getSnapshot().isContextLost);
-    });
-
-    if (style === 'poster-glyph') {
-      engine.setPalette({
-        colorMode: 'source',
-        fgRgba: [255, 255, 255, 255],
-        bgRgba: [0, 0, 0, 255],
-      });
-    } else {
-      engine.setPalette({
-        colorMode: 'monochrome',
-        fgRgba: [244, 244, 245, 255],
-        bgRgba: [0, 0, 0, 255],
-      });
-    }
-
-    const plugin = getStyleById(style) ?? getStyleById('poster-glyph');
-    if (plugin) {
-      engine.setStylePlugin(plugin, paramsRef.current);
-    }
-
-    let lastCols = -1;
-    let lastRows = -1;
-    const syncSize = () => {
-      const rect = container.getBoundingClientRect();
-      const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-      if (rect.width > 0 && rect.height > 0) {
-        engine.resize(rect.width, rect.height, dpr);
-        const snap = engine.getSnapshot();
-        if (snap.cols !== lastCols || snap.rows !== lastRows) {
-          lastCols = snap.cols;
-          lastRows = snap.rows;
-          onGridChangeRef.current?.(snap.cols, snap.rows);
-        }
-      }
-    };
-
-    syncSize();
-    const resizeObserver = new ResizeObserver(syncSize);
-    resizeObserver.observe(container);
-
     let cancelled = false;
-    void engine.refreshFonts().then((rebuilt) => {
-      if (!cancelled && rebuilt) {
-        syncSize();
+    let engine: AsciiEngine | null = null;
+    let unsubscribeEngine: (() => void) | null = null;
+    let resizeObserver: ResizeObserver | null = null;
+
+    const cancelIdle = scheduleAfterIdle(() => {
+      if (cancelled) return;
+      const lowPower = isLowPowerDevice();
+      try {
+        const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+        const rawCellParam =
+          typeof paramsRef.current?.cellSize === 'number' ? paramsRef.current.cellSize : 11.25;
+        const cellParam = lowPower && rawCellParam < 10 ? 10 : rawCellParam;
+        const smallAtlasStyle = style === 'poster-glyph' || style === 'classic-density';
+        engine = new AsciiEngine(canvas, {
+          fontSizeCssPx: cellParam,
+          dpr,
+          maxAtlasSize: smallAtlasStyle ? 512 : 1024,
+          lowPowerMode: lowPower,
+          targetFps: 25,
+        });
+      } catch {
+        setRenderFailed(true);
+        return;
       }
+
+      if (!engine.getSnapshot() || engine.getSnapshot().isContextLost) {
+        engine.dispose();
+        engine = null;
+        setRenderFailed(true);
+        return;
+      }
+
+      engineRef.current = engine;
+      setRenderFailed(false);
+      setIsContextLost(false);
+
+      unsubscribeEngine = engine.subscribe(() => {
+        if (engine) {
+          setIsContextLost(engine.getSnapshot().isContextLost);
+        }
+      });
+
+      if (style === 'poster-glyph') {
+        engine.setPalette({
+          colorMode: 'source',
+          fgRgba: [255, 255, 255, 255],
+          bgRgba: [0, 0, 0, 255],
+        });
+      } else {
+        engine.setPalette({
+          colorMode: 'monochrome',
+          fgRgba: [244, 244, 245, 255],
+          bgRgba: [0, 0, 0, 255],
+        });
+      }
+
+      const activeEngine = engine;
+      const applyStyle = async () => {
+        if (style === 'poster-glyph') {
+          activeEngine.setStylePlugin(PosterGlyphStyle, paramsRef.current);
+        } else {
+          const { getStyleById } = await import('../../registry');
+          if (cancelled || engineRef.current !== activeEngine) return;
+          const plugin = getStyleById(style) ?? PosterGlyphStyle;
+          activeEngine.setStylePlugin(plugin, paramsRef.current);
+        }
+
+        if (immediateImgElRef.current) {
+          activeEngine.setMediaInput(immediateImgElRef.current);
+          setCanvasReady(true);
+        }
+        setEngineReadyTick((t) => t + 1);
+      };
+
+      void applyStyle();
+
+      let lastCols = -1;
+      let lastRows = -1;
+      const syncSize = () => {
+        const rect = container.getBoundingClientRect();
+        const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+        if (rect.width > 0 && rect.height > 0) {
+          activeEngine.resize(rect.width, rect.height, dpr);
+          const snap = activeEngine.getSnapshot();
+          if (snap.cols !== lastCols || snap.rows !== lastRows) {
+            lastCols = snap.cols;
+            lastRows = snap.rows;
+            onGridChangeRef.current?.(snap.cols, snap.rows);
+          }
+        }
+      };
+
+      syncSize();
+      resizeObserver = new ResizeObserver(syncSize);
+      resizeObserver.observe(container);
+
+      void activeEngine.refreshFonts().then((rebuilt) => {
+        if (!cancelled && rebuilt) {
+          syncSize();
+        }
+      });
     });
 
     return () => {
       cancelled = true;
-      unsubscribeEngine();
-      resizeObserver.disconnect();
-      engine.dispose();
+      cancelIdle();
+      unsubscribeEngine?.();
+      resizeObserver?.disconnect();
+      if (engine) {
+        engine.dispose();
+      }
       engineRef.current = null;
       setCanvasReady(false);
     };
-  }, [style]);
+  }, [hasBeenVisible, style]);
 
   // Apply runtime parameter updates & reduced-motion state
   useEffect(() => {
@@ -305,7 +339,7 @@ export function AsciiMotion({
     }
     const snap = engine.getSnapshot();
     onGridChangeRef.current?.(snap.cols, snap.rows);
-  }, [paramsKey, reducedMotion, style]);
+  }, [engineReadyTick, paramsKey, reducedMotion, style]);
 
   // Trigger reveal replay on explicit replayKey increment
   useEffect(() => {
@@ -313,16 +347,14 @@ export function AsciiMotion({
     engineRef.current?.replayReveal();
   }, [replayKey, reducedMotion]);
 
-  // Load poster/image immediately on mount; reset video on src/style change
+  // Load poster/image immediately on mount (even before engine initializes lazily)
   useEffect(() => {
-    const engine = engineRef.current;
-    if (!engine) return;
-
     let cancelled = false;
     const videoSrc = isVideoSource(src);
     const immediateImgUrl = videoSrc ? poster : src;
     let posterImg: HTMLImageElement | null = null;
     videoCreatedKeyRef.current = null;
+    immediateImgElRef.current = null;
 
     const cleanupVideo = () => {
       const v = videoRef.current;
@@ -345,9 +377,11 @@ export function AsciiMotion({
       posterImg.crossOrigin = 'anonymous';
       posterImg.decoding = 'async';
       posterImg.onload = () => {
-        if (cancelled || engineRef.current !== engine) return;
-        if (!videoRef.current) {
-          engine.setMediaInput(posterImg);
+        if (cancelled) return;
+        immediateImgElRef.current = posterImg;
+        const activeEngine = engineRef.current;
+        if (activeEngine && !videoRef.current) {
+          activeEngine.setMediaInput(posterImg);
           setCanvasReady(true);
         }
       };
@@ -368,7 +402,7 @@ export function AsciiMotion({
       cleanupVideo();
       videoCreatedKeyRef.current = null;
     };
-  }, [poster, src, style]);
+  }, [poster, src, style, engineReadyTick]);
 
   // Lazily create & load <video> after idle ONLY once visible, animated, lease active, & !dataSaver
   useEffect(() => {
@@ -450,7 +484,7 @@ export function AsciiMotion({
       cancelled = true;
       cancelIdle();
     };
-  }, [animate, dataSaver, isTabVisible, isVisible, leaseActive, manualVideoLoad, poster, reducedMotion, src, style, webmSrc]);
+  }, [animate, dataSaver, engineReadyTick, isTabVisible, isVisible, leaseActive, manualVideoLoad, poster, reducedMotion, src, style, webmSrc]);
 
   // Pause/resume playback cleanly on visibility & intersection changes
   useEffect(() => {

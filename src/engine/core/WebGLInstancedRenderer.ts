@@ -980,12 +980,11 @@ export class WebGLInstancedRenderer {
     readonly postFx: PostFxUniforms;
   }): void {
     const gl = this.gl;
-    if (
-      !gl ||
-      this.contextLost ||
-      !this.generativeProgram ||
-      !this.generativeVao
-    ) {
+    if (!gl || this.contextLost) {
+      return;
+    }
+    this.ensureGenerativeProgram(gl);
+    if (!this.generativeProgram || !this.generativeVao) {
       return;
     }
 
@@ -1144,6 +1143,7 @@ export class WebGLInstancedRenderer {
     source: BackdropSource,
     opacity: number
   ): void {
+    this.ensureBackdropProgram(gl);
     if (!this.backdropProgram || !this.generativeVao) return;
     if (!this.backdropTex) {
       this.backdropTex = gl.createTexture();
@@ -1273,56 +1273,6 @@ export class WebGLInstancedRenderer {
 
     gl.bindVertexArray(null);
 
-    const genVert = compileShader(gl, gl.VERTEX_SHADER, GENERATIVE_GRID_VERT_SOURCE);
-    const genFrag = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE);
-    const genProgram = gl.createProgram();
-    if (!genProgram) {
-      gl.deleteShader(genVert);
-      gl.deleteShader(genFrag);
-      throw new Error('Failed to create generative WebGLProgram.');
-    }
-    gl.attachShader(genProgram, genVert);
-    gl.attachShader(genProgram, genFrag);
-    gl.linkProgram(genProgram);
-    gl.deleteShader(genVert);
-    gl.deleteShader(genFrag);
-
-    if (!gl.getProgramParameter(genProgram, gl.LINK_STATUS)) {
-      const log = gl.getProgramInfoLog(genProgram) ?? 'unknown link error';
-      gl.deleteProgram(genProgram);
-      throw new Error(`Generative grid program link failed: ${log}`);
-    }
-
-    const genVao = gl.createVertexArray();
-    if (!genVao) {
-      throw new Error('Failed to allocate generative VAO.');
-    }
-    gl.bindVertexArray(genVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.bindVertexArray(null);
-
-    const bdVert = compileShader(gl, gl.VERTEX_SHADER, BACKDROP_VERT_SOURCE);
-    const bdFrag = compileShader(gl, gl.FRAGMENT_SHADER, BACKDROP_FRAG_SOURCE);
-    const bdProgram = gl.createProgram();
-    if (!bdProgram) {
-      gl.deleteShader(bdVert);
-      gl.deleteShader(bdFrag);
-      throw new Error('Failed to create backdrop WebGLProgram.');
-    }
-    gl.attachShader(bdProgram, bdVert);
-    gl.attachShader(bdProgram, bdFrag);
-    gl.linkProgram(bdProgram);
-    gl.deleteShader(bdVert);
-    gl.deleteShader(bdFrag);
-
-    if (!gl.getProgramParameter(bdProgram, gl.LINK_STATUS)) {
-      const log = gl.getProgramInfoLog(bdProgram) ?? 'unknown link error';
-      gl.deleteProgram(bdProgram);
-      throw new Error(`Backdrop program link failed: ${log}`);
-    }
-
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
@@ -1331,12 +1281,6 @@ export class WebGLInstancedRenderer {
     this.vao = vao;
     this.quadVbo = quadVbo;
     this.instanceVbo = instanceVbo;
-    this.generativeProgram = genProgram;
-    this.generativeVao = genVao;
-    this.backdropProgram = bdProgram;
-
-    this.ubBackdropTex = gl.getUniformLocation(bdProgram, 'u_backdropTex');
-    this.ubBackdropOpacity = gl.getUniformLocation(bdProgram, 'u_backdropOpacity');
 
     this.uViewportPx = gl.getUniformLocation(program, 'u_viewportPx');
     this.uCellSizePx = gl.getUniformLocation(program, 'u_cellSizePx');
@@ -1345,7 +1289,47 @@ export class WebGLInstancedRenderer {
     this.uCrtDensity = gl.getUniformLocation(program, 'u_crtScanlineDensity');
     this.uBloomIntensity = gl.getUniformLocation(program, 'u_bloomIntensity');
     this.uBloomThreshold = gl.getUniformLocation(program, 'u_bloomThreshold');
+  }
 
+  private ensureGenerativeVao(gl: WebGL2RenderingContext): void {
+    if (this.generativeVao || !this.quadVbo) return;
+    const genVao = gl.createVertexArray();
+    if (!genVao) return;
+    gl.bindVertexArray(genVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVbo);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+    this.generativeVao = genVao;
+  }
+
+  private ensureGenerativeProgram(gl: WebGL2RenderingContext): void {
+    if (this.generativeProgram) {
+      this.ensureGenerativeVao(gl);
+      return;
+    }
+
+    const genVert = compileShader(gl, gl.VERTEX_SHADER, GENERATIVE_GRID_VERT_SOURCE);
+    const genFrag = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE);
+    const genProgram = gl.createProgram();
+    if (!genProgram) {
+      gl.deleteShader(genVert);
+      gl.deleteShader(genFrag);
+      return;
+    }
+    gl.attachShader(genProgram, genVert);
+    gl.attachShader(genProgram, genFrag);
+    gl.linkProgram(genProgram);
+    gl.deleteShader(genVert);
+    gl.deleteShader(genFrag);
+
+    if (!gl.getProgramParameter(genProgram, gl.LINK_STATUS)) {
+      gl.deleteProgram(genProgram);
+      return;
+    }
+
+    this.ensureGenerativeVao(gl);
+    this.generativeProgram = genProgram;
     this.ugAtlasTex = gl.getUniformLocation(genProgram, 'u_atlasTex');
     this.ugFieldTex = gl.getUniformLocation(genProgram, 'u_fieldTex');
     this.ugColorTex = gl.getUniformLocation(genProgram, 'u_colorTex');
@@ -1365,5 +1349,33 @@ export class WebGLInstancedRenderer {
     this.ugCrtDensity = gl.getUniformLocation(genProgram, 'u_crtScanlineDensity');
     this.ugBloomIntensity = gl.getUniformLocation(genProgram, 'u_bloomIntensity');
     this.ugBloomThreshold = gl.getUniformLocation(genProgram, 'u_bloomThreshold');
+  }
+
+  private ensureBackdropProgram(gl: WebGL2RenderingContext): void {
+    this.ensureGenerativeVao(gl);
+    if (this.backdropProgram) return;
+
+    const bdVert = compileShader(gl, gl.VERTEX_SHADER, BACKDROP_VERT_SOURCE);
+    const bdFrag = compileShader(gl, gl.FRAGMENT_SHADER, BACKDROP_FRAG_SOURCE);
+    const bdProgram = gl.createProgram();
+    if (!bdProgram) {
+      gl.deleteShader(bdVert);
+      gl.deleteShader(bdFrag);
+      return;
+    }
+    gl.attachShader(bdProgram, bdVert);
+    gl.attachShader(bdProgram, bdFrag);
+    gl.linkProgram(bdProgram);
+    gl.deleteShader(bdVert);
+    gl.deleteShader(bdFrag);
+
+    if (!gl.getProgramParameter(bdProgram, gl.LINK_STATUS)) {
+      gl.deleteProgram(bdProgram);
+      return;
+    }
+
+    this.backdropProgram = bdProgram;
+    this.ubBackdropTex = gl.getUniformLocation(bdProgram, 'u_backdropTex');
+    this.ubBackdropOpacity = gl.getUniformLocation(bdProgram, 'u_backdropOpacity');
   }
 }

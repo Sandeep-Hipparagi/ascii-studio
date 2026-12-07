@@ -944,11 +944,11 @@ export class AsciiEngine {
       const workElapsedMs = performance.now() - workStartMs;
       this.dirty = false;
 
-      if (workElapsedMs > 28) {
+      if (workElapsedMs > 22) {
         this.slowFrameStreak += 1;
-        if (this.slowFrameStreak >= 6 && this.targetFps === 0) {
-          // Adaptive low-power cap when device frame budget stays under 30fps
-          this.targetFps = 30;
+        if (this.slowFrameStreak >= 2 && (this.targetFps === 0 || this.targetFps > 25)) {
+          // Adaptive low-power cap when device frame budget stays slow
+          this.targetFps = 25;
         }
       } else {
         this.slowFrameStreak = 0;

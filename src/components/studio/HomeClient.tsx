@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -11,7 +11,7 @@ import { TypewriterCopy } from '../motion/TypewriterCopy';
 import { HeaderBar } from './HeaderBar';
 import { SiteFooter } from './SiteFooter';
 import type { StudioWorkspaceRequest } from './StudioWorkspaceSection';
-import { getStyleById, resolveQuickStyleId, styleRegistry } from '../../registry';
+import { REGISTERED_STYLE_IDS, resolveQuickStyleId } from '../../registry/quickMeta';
 
 const LazyStudioWorkspace = dynamic(
   () => import('./StudioWorkspaceSection').then((m) => m.StudioWorkspaceSection),
@@ -31,9 +31,8 @@ function StyleQuerySync({
 
   useEffect(() => {
     if (!styleParam) return;
-    const plugin = getStyleById(styleParam);
-    if (!plugin) return;
-    onDeepLinkStyle(plugin.id);
+    if (!REGISTERED_STYLE_IDS.includes(styleParam)) return;
+    onDeepLinkStyle(styleParam);
   }, [onDeepLinkStyle, styleParam]);
 
   return null;
@@ -51,10 +50,7 @@ export function HomeClient() {
 
   const studioRef = useRef<HTMLDivElement | null>(null);
   const requestNonceRef = useRef(0);
-  const quickStyleIds = useMemo(
-    () => styleRegistry.listAllStyles().map((s) => s.id),
-    []
-  );
+  const quickStyleIds = REGISTERED_STYLE_IDS;
 
   const scrollToStudio = useCallback((behavior: ScrollBehavior = 'smooth') => {
     studioRef.current?.scrollIntoView({ behavior, block: 'start' });
@@ -135,7 +131,7 @@ export function HomeClient() {
           }
         }
       },
-      { rootMargin: '150px', threshold: 0.01 }
+      { rootMargin: '0px', threshold: 0.12 }
     );
     observer.observe(el);
     return () => observer.disconnect();

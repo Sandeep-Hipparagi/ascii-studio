@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 
-import { formatStyleShortcutHint, styleRegistry } from '../../registry';
+import { REGISTERED_STYLE_COUNT, formatStyleShortcutHint } from '../../registry/quickMeta';
 import { GITHUB_REPO_URL } from '../../lib/siteConfig';
 import { GitHubMark } from './SiteFooter';
 
@@ -29,7 +29,7 @@ export function HeaderBar({
   onToggleSidebar,
 }: HeaderBarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const totalStyles = styleRegistry.listAllStyles().length;
+  const totalStyles = REGISTERED_STYLE_COUNT;
   const shortcutRange = formatStyleShortcutHint(totalStyles);
 
   useEffect(() => {
