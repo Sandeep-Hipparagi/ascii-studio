@@ -5,12 +5,16 @@ import Link from 'next/link';
 import {
   ArrowRight,
   ArrowUpDown,
+  BookmarkPlus,
+  Check,
   ChevronDown,
+  Link2,
   Monitor,
   Palette,
   RotateCcw,
   Sliders,
   Sparkles,
+  Trash2,
   Tv,
   Type,
 } from 'lucide-react';
@@ -22,6 +26,15 @@ import type {
   PaletteConfig,
   PostFxUniforms,
 } from '../../engine/core/types';
+import {
+  CURATED_POSTER_PRESETS,
+  buildShareableStudioUrl,
+  deleteUserPreset,
+  loadSavedPresets,
+  saveUserPreset,
+  type NamedStudioPreset,
+  type StudioStatePresetPayload,
+} from '../../lib/studioPresets';
 import { COLOR_PALETTE_PRESETS, listStylesByMode } from '../../registry';
 import type {
   ControlGroup,
@@ -36,6 +49,7 @@ export interface StyleControlsPanelProps {
   readonly onSelectStyle: (styleId: string) => void;
   readonly onUpdateUniform: (id: string, value: UniformValue) => void;
   readonly onResetStyle: () => void;
+  readonly onApplyPreset?: (payload: StudioStatePresetPayload) => void;
   readonly onSetFontSize: (px: number) => void;
   readonly onSetFilterMode: (mode: AtlasFilterMode) => void;
   readonly onSetRamp: (ramp: string, sortByDensity?: boolean) => void;
@@ -114,6 +128,7 @@ export function StyleControlsPanel({
   onSelectStyle,
   onUpdateUniform,
   onResetStyle,
+  onApplyPreset,
   onSetFontSize,
   onSetFilterMode,
   onSetRamp,
@@ -123,6 +138,14 @@ export function StyleControlsPanel({
   onSetPostFx,
 }: StyleControlsPanelProps) {
   const [customRampDraft, setCustomRampDraft] = useState<string>(snapshot.ramp);
+  const [savedPresets, setSavedPresets] = useState<NamedStudioPreset[]>([]);
+  const [presetNameDraft, setPresetNameDraft] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSavedPresets(loadSavedPresets());
+  }, []);
   const [openSections, setOpenSections] = useState<Record<AccordionSectionId, boolean>>({
     style: true,
     parameters: true,
@@ -152,6 +175,39 @@ export function StyleControlsPanel({
     snapshot.sourceKind === 'generative'
       ? snapshot.generativeParams
       : snapshot.realtimeParams;
+
+  const buildCurrentPayload = (): StudioStatePresetPayload => ({
+    style: activePlugin?.id ?? snapshot.activeStyleId ?? 'poster-glyph',
+    params: activeParamValues,
+    fontSize: snapshot.fontSize,
+    ramp: snapshot.ramp,
+  });
+
+  const handleCopyPermalink = async () => {
+    if (typeof window === 'undefined') return;
+    const shareUrl = buildShareableStudioUrl(
+      `${window.location.origin}${window.location.pathname}`,
+      buildCurrentPayload()
+    );
+    window.history.replaceState(null, '', shareUrl.replace(window.location.origin, ''));
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1800);
+    }
+  };
+
+  const handleSavePreset = () => {
+    const label =
+      presetNameDraft.trim() ||
+      `${activePlugin?.name ?? 'Custom'} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    const updated = saveUserPreset(label, buildCurrentPayload());
+    setSavedPresets(updated);
+    setPresetNameDraft('');
+  };
 
   const groupedUniforms = useMemo(() => {
     if (!activePlugin) return [];
@@ -303,25 +359,128 @@ export function StyleControlsPanel({
           >
             <div className="space-y-3.5">
               <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs font-semibold text-zinc-100">
                     {activePlugin.name}
                   </div>
-                  <button
-                    type="button"
-                    onClick={onResetStyle}
-                    aria-label="Reset style parameters to defaults"
-                    title="Restore default parameters and character ramp"
-                    className="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-700/80 bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-zinc-300 transition hover:border-emerald-500/50 hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>Reset Style</span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyPermalink()}
+                      aria-label="Copy link to active style and parameters"
+                      title="Encode style & parameters into shareable URL"
+                      className={`inline-flex min-h-7 shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
+                        copiedLink
+                          ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200'
+                          : 'border-zinc-700/80 bg-zinc-900 text-zinc-200 hover:border-zinc-500 hover:text-white'
+                      }`}
+                    >
+                      {copiedLink ? (
+                        <Check className="h-3 w-3 text-emerald-300" />
+                      ) : (
+                        <Link2 className="h-3 w-3" />
+                      )}
+                      <span>{copiedLink ? 'Copied!' : 'Copy link'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onResetStyle}
+                      aria-label="Reset style parameters to defaults"
+                      title="Restore default parameters and character ramp"
+                      className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded border border-zinc-700/80 bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-zinc-300 transition hover:border-emerald-500/50 hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Reset Style</span>
+                    </button>
+                  </div>
                 </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+                <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
                   {activePlugin.description}
                 </p>
               </div>
+
+              {/* Curated Poster-Glyph Presets + User localStorage Presets */}
+              {onApplyPreset && (
+                <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]/70 p-2.5">
+                  {activePlugin.id === 'poster-glyph' && (
+                    <div className="space-y-1.5">
+                      <span className="block font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                        Curated Poster-Glyph Presets
+                      </span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {CURATED_POSTER_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => onApplyPreset(preset.payload)}
+                            className="truncate rounded border border-zinc-800 bg-zinc-950/90 px-2 py-1 text-left font-mono text-[10px] text-zinc-200 transition hover:border-emerald-500/50 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                          >
+                            {preset.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5 pt-0.5">
+                    <span className="block font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+                      Saved Local Presets
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={presetNameDraft}
+                        onChange={(e) => setPresetNameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSavePreset();
+                          }
+                        }}
+                        placeholder="Preset name..."
+                        aria-label="New preset name"
+                        className="min-w-0 flex-1 rounded border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSavePreset}
+                        aria-label="Save preset"
+                        className="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-100 hover:border-emerald-500/50 hover:text-emerald-200"
+                      >
+                        <BookmarkPlus className="h-3 w-3" />
+                        <span>Save</span>
+                      </button>
+                    </div>
+
+                    {savedPresets.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {savedPresets.map((preset) => (
+                          <div
+                            key={preset.id}
+                            className="inline-flex max-w-full items-center rounded border border-zinc-800 bg-zinc-950 text-[10px]"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onApplyPreset(preset.payload)}
+                              className="max-w-[140px] truncate px-2 py-1 font-mono text-zinc-200 hover:text-white"
+                            >
+                              {preset.name}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSavedPresets(deleteUserPreset(preset.id))}
+                              aria-label={`Delete preset ${preset.name}`}
+                              className="border-l border-zinc-800 px-1.5 py-1 text-zinc-400 hover:text-red-300"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {groupedUniforms.map(([groupKey, controls]) => (
                 <div key={groupKey} className="space-y-2.5">

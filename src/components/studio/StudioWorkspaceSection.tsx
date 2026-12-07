@@ -1,11 +1,15 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 
 import { StudioViewport } from './StudioViewport';
 import { StyleControlsPanel } from './StyleControlsPanel';
 import { useAsciiEngine } from '../../hooks/useAsciiEngine';
+import {
+  decodeStudioPermalinkHash,
+  type StudioStatePresetPayload,
+} from '../../lib/studioPresets';
 import { getStyleById, resolveQuickStyleId, styleRegistry } from '../../registry';
 
 const LazyExportModal = dynamic(
@@ -67,10 +71,39 @@ export function StudioWorkspaceSection({
 
   const [exportOpen, setExportOpen] = useState(false);
   const handledNonceRef = useRef<number>(0);
+  const hashAppliedRef = useRef(false);
 
   useEffect(() => {
     onReady?.();
   }, [onReady]);
+
+  const applyPresetPayload = useCallback(
+    (payload: StudioStatePresetPayload) => {
+      const plugin = getStyleById(payload.style);
+      if (!plugin) return;
+      setStyle(plugin.id, { fromUrl: true });
+      for (const [k, v] of Object.entries(payload.params)) {
+        updateUniform(k, v);
+      }
+      if (typeof payload.ramp === 'string' && payload.ramp.length > 0) {
+        setRamp(payload.ramp, false);
+      }
+      if (typeof payload.fontSize === 'number') {
+        setFontSize(payload.fontSize);
+      }
+    },
+    [setFontSize, setRamp, setStyle, updateUniform]
+  );
+
+  // Restore full style + params from URL hash `#s=` on initial mount
+  useEffect(() => {
+    if (hashAppliedRef.current || typeof window === 'undefined') return;
+    hashAppliedRef.current = true;
+    const decoded = decodeStudioPermalinkHash(window.location.hash);
+    if (decoded) {
+      applyPresetPayload(decoded);
+    }
+  }, [applyPresetPayload]);
 
   // Apply explicit command requests triggered before or after dynamic mount
   useEffect(() => {
@@ -202,6 +235,7 @@ export function StudioWorkspaceSection({
               onSelectStyle={setStyle}
               onUpdateUniform={updateUniform}
               onResetStyle={resetStyle}
+              onApplyPreset={applyPresetPayload}
               onSetFontSize={setFontSize}
               onSetFilterMode={setFilterMode}
               onSetRamp={setRamp}

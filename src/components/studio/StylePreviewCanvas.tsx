@@ -18,6 +18,43 @@ const SHARED_CLIP_MP4 = '/motion/eye.mp4';
 const SHARED_CLIP_POSTER = '/motion/eye.webp';
 const MAX_LIVE_CARD_CANVASES = 2;
 
+interface CardPreviewMedia {
+  readonly poster: string;
+  readonly video: string;
+}
+
+const PREVIEW_MEDIA_BY_STYLE: Readonly<Record<string, CardPreviewMedia>> = {
+  'poster-glyph': {
+    poster: '/motion/eye.webp',
+    video: '/motion/eye.mp4',
+  },
+  'classic-density': {
+    poster: '/samples/natya-portrait.jpg',
+    video: '/motion/flower-bloom.mp4',
+  },
+  'sobel-edge': {
+    poster: '/samples/hasta-mudra-silver.jpg',
+    video: '/motion/eye-alt.mp4',
+  },
+  'bayer-dither': {
+    poster: '/samples/odissi-trio.jpg',
+    video: '/samples/golden-kaleidoscope-loom.mp4',
+  },
+  'braille-highres': {
+    poster: '/samples/classical-gaze.jpg',
+    video: '/samples/golden-mandala-bloom.mp4',
+  },
+};
+
+function getCardPreviewMedia(styleId: string): CardPreviewMedia {
+  return (
+    PREVIEW_MEDIA_BY_STYLE[styleId] ?? {
+      poster: SHARED_CLIP_POSTER,
+      video: SHARED_CLIP_MP4,
+    }
+  );
+}
+
 // --- Shared Module-Level Singleton Offscreen Renderer Pool (1 WebGL2 Context Max for Static Frames) ---
 
 interface SharedPreviewHost {
@@ -34,16 +71,19 @@ let previewHost: SharedPreviewHost | null = null;
 let previewDisposeTimer: ReturnType<typeof setTimeout> | null = null;
 let eyePosterPromise: Promise<HTMLImageElement | null> | null = null;
 
-function getEyePosterImage(): Promise<HTMLImageElement | null> {
-  if (!eyePosterPromise) {
-    eyePosterPromise = loadSampleImageByUrl(SHARED_CLIP_POSTER).then((img) => {
-      if (img && previewHost) {
-        previewHost.eyePosterImage = img;
-      }
-      return img;
-    });
-  }
-  return eyePosterPromise;
+const cardImagePromises = new Map<string, Promise<HTMLImageElement | null>>();
+
+function getCardPreviewImage(url: string): Promise<HTMLImageElement | null> {
+  const existing = cardImagePromises.get(url);
+  if (existing) return existing;
+  const promise = loadSampleImageByUrl(url).then((img) => {
+    if (img && previewHost && url === SHARED_CLIP_POSTER) {
+      previewHost.eyePosterImage = img;
+    }
+    return img;
+  });
+  cardImagePromises.set(url, promise);
+  return promise;
 }
 
 function cancelPreviewDisposeTimer(): void {
@@ -347,8 +387,9 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
   }, []);
 
   const isLiveSlot = useLiveMotionSlot(plugin.id, isVisible, active, reducedMotion);
+  const previewMedia = getCardPreviewMedia(plugin.id);
 
-  // Render crisp static ASCII snapshot of the style on the eye clip poster when visible
+  // Render crisp static ASCII snapshot of the style using per-card preview media
   useEffect(() => {
     if (!isVisible) return;
     const canvas = staticCanvasRef.current;
@@ -356,6 +397,7 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
     if (!canvas || !host) return;
 
     let cancelled = false;
+    let resolvedCardImg: HTMLImageElement | null = null;
     enqueueStaticPreview({
       plugin,
       canvas,
@@ -364,8 +406,9 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
     });
 
     if (plugin.mode === 'realtime') {
-      void getEyePosterImage().then((img) => {
+      void getCardPreviewImage(previewMedia.poster).then((img) => {
         if (!cancelled && img) {
+          resolvedCardImg = img;
           enqueueStaticPreview({ plugin, canvas, elapsedSec: 1.8, mediaInput: img });
         }
       });
@@ -377,7 +420,7 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
           plugin,
           canvas,
           elapsedSec: 1.8,
-          mediaInput: host.eyePosterImage ?? host.fallbackCanvas,
+          mediaInput: resolvedCardImg ?? host.eyePosterImage ?? host.fallbackCanvas,
         });
       }
     });
@@ -385,7 +428,7 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
     return () => {
       cancelled = true;
     };
-  }, [isVisible, plugin]);
+  }, [isVisible, plugin, previewMedia.poster]);
 
   return (
     <div
@@ -403,7 +446,8 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
       {isLiveSlot && (
         <div className="pointer-events-none absolute inset-0">
           <AsciiMotion
-            src={SHARED_CLIP_MP4}
+            src={previewMedia.video}
+            poster={previewMedia.poster}
             style={plugin.id}
             params={plugin.id === 'poster-glyph' ? { cellSize: 9.5 } : undefined}
             aspectRatio="16 / 10"

@@ -116,7 +116,61 @@ export function StudioViewport({
 
   const [isDragging, setIsDragging] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [samplesOpen, setSamplesOpen] = useState(false);
+  const [compareEnabled, setCompareEnabled] = useState(false);
+  const [splitPos, setSplitPos] = useState(0.5);
+  const [mediaRevision, setMediaRevision] = useState(0);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+
+  // Paste-from-clipboard image / video / audio support
+  useEffect(() => {
+    const handlePaste = async (e: globalThis.ClipboardEvent): Promise<void> => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+
+      const data = e.clipboardData;
+      if (!data) return;
+
+      let file: File | null = data.files?.[0] ?? null;
+      if (!file && data.items) {
+        for (let i = 0; i < data.items.length; i += 1) {
+          const item = data.items[i];
+          if (item && item.kind === 'file') {
+            file = item.getAsFile();
+            if (file) break;
+          }
+        }
+      }
+      if (!file) return;
+
+      e.preventDefault();
+      setMediaError(null);
+      setMediaNotice(null);
+
+      try {
+        if (file.type.startsWith('audio/')) {
+          await onLoadAudioFile(file);
+          setMediaNotice(`Loaded pasted audio: ${file.name || 'clipboard audio'}`);
+        } else {
+          await onLoadFile(file);
+          setMediaRevision((r) => r + 1);
+          setMediaNotice(`Loaded pasted ${file.type.startsWith('video/') ? 'video' : 'image'} from clipboard`);
+        }
+        window.setTimeout(() => setMediaNotice(null), 2600);
+      } catch (err) {
+        setMediaError(err instanceof Error ? err.message : 'Failed to load pasted media.');
+      }
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [onLoadAudioFile, onLoadFile]);
 
   useEffect(() => {
     if (!samplesOpen) return;
@@ -179,12 +233,6 @@ export function StudioViewport({
       setMediaError(err instanceof Error ? err.message : 'Failed to load sample.');
     }
   };
-  const [compareEnabled, setCompareEnabled] = useState(false);
-  const [splitPos, setSplitPos] = useState(0.5);
-  const [mediaRevision, setMediaRevision] = useState(0);
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [isPanning, setIsPanning] = useState(false);
 
   const isCompareAvailable = snapshot.sourceKind === 'media' && snapshot.hasMediaInput;
   const isCompareActive = compareEnabled && isCompareAvailable;
@@ -645,6 +693,16 @@ export function StudioViewport({
           >
             Dismiss
           </button>
+        </div>
+      )}
+
+      {mediaNotice && !mediaError && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute top-14 left-3 z-20 rounded-lg border border-emerald-500/40 bg-emerald-950/90 px-3 py-2 font-mono text-[11px] text-emerald-200 shadow-lg backdrop-blur-md"
+        >
+          {mediaNotice}
         </div>
       )}
 

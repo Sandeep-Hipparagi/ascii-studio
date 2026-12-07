@@ -3,6 +3,12 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  CURATED_POSTER_PRESETS,
+  buildShareableStudioUrl,
+  decodeStudioPermalinkHash,
+  encodeStudioPermalinkHash,
+} from '../../lib/studioPresets';
+import {
   COLOR_PALETTE_PRESETS,
   formatStyleShortcutHint,
   getDefaultParams,
@@ -713,5 +719,47 @@ describe('Site-Wide Live Canvas Lease Pool & Soak Cleanup', () => {
       releaseLiveCanvasLease(`canvas-${i}`);
     }
     expect(getActiveLiveCanvasCount()).toBe(0);
+  });
+});
+
+describe('Shareable Studio Permalinks & Curated Poster-Glyph Presets', () => {
+  it('round-trips Unicode Poster-Glyph parameters cleanly and rejects malformed hashes', () => {
+    const payload = {
+      style: 'poster-glyph',
+      ramp: '.K|▫■',
+      fontSize: 10,
+      params: {
+        cellSize: 10,
+        bands: 5,
+        contrast: 1.35,
+        reveal: 'wipe-up',
+        invert: true,
+      },
+    };
+    const hash = encodeStudioPermalinkHash(payload);
+    expect(hash.startsWith('#s=')).toBe(true);
+
+    const decoded = decodeStudioPermalinkHash(hash);
+    expect(decoded).not.toBeNull();
+    expect(decoded?.style).toBe('poster-glyph');
+    expect(decoded?.ramp).toBe('.K|▫■');
+    expect(decoded?.fontSize).toBe(10);
+    expect(decoded?.params.cellSize).toBe(10);
+    expect(decoded?.params.invert).toBe(true);
+
+    const url = buildShareableStudioUrl('https://ascii-studio-brown.vercel.app/', payload);
+    expect(url).toContain('?style=poster-glyph#s=');
+
+    expect(decodeStudioPermalinkHash('')).toBeNull();
+    expect(decodeStudioPermalinkHash('#s=not-valid-base64!!!')).toBeNull();
+  });
+
+  it('ships 6 curated poster-glyph presets targeting registered styles', () => {
+    expect(CURATED_POSTER_PRESETS).toHaveLength(6);
+    for (const preset of CURATED_POSTER_PRESETS) {
+      expect(preset.payload.style).toBe('poster-glyph');
+      expect(getStyleById(preset.payload.style)).toBeDefined();
+      expect(preset.payload.ramp).toBeTruthy();
+    }
   });
 });

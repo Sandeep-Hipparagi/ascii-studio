@@ -112,6 +112,7 @@ export function HomeClient() {
     }
     if (typeof window !== 'undefined' && (window.location.hash === '#studio' || window.location.hash.startsWith('#s='))) {
       setStudioActivated(true);
+      studioRef.current?.scrollIntoView({ behavior: 'auto', block: 'start' });
     }
   }, []);
 
