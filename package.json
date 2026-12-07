@@ -16,7 +16,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "smoke": "node scripts/hydration-smoke.mjs"
+    "smoke": "node scripts/hydration-smoke.mjs",
+    "prep:media": "node scripts/prep-media.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.487.0",
