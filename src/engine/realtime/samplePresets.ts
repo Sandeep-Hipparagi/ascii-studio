@@ -61,30 +61,30 @@ export const CURATED_SAMPLE_ASSETS: readonly CuratedSampleAsset[] = [
     description: 'Charcoal-textured classical dance hand mudras on pure black.',
   },
 
-  // Poster-Glyph 4:5 Motion Loops
+  // Poster-Glyph 4:5 Motion Loops (Procedural Chiaroscuro Originals)
   {
     id: 'eye',
     label: 'Eye (Motion Loop)',
     category: 'video',
     src: '/motion/eye.mp4',
-    description: '10.6s 4:5 monochrome grayscale eye blink loop tuned for Poster Glyph.',
-    durationLabel: '10.6s',
+    description: '8.6s 4:5 monochrome procedural eye blink study tuned for Poster Glyph.',
+    durationLabel: '8.6s',
   },
   {
     id: 'eye-alt',
     label: 'Eye Alt 3×3 (Loop)',
     category: 'video',
     src: '/motion/eye-alt.mp4',
-    description: '10.6s 3×3 tiled eye motion study with crisp grid dividers.',
-    durationLabel: '10.6s',
+    description: '8.6s 3×3 tiled eye motion matrix with phase-staggered blinks and dividers.',
+    durationLabel: '8.6s',
   },
   {
     id: 'flower-bloom',
     label: 'Flower Bloom (Loop)',
     category: 'video',
     src: '/motion/flower-bloom.mp4',
-    description: '6.8s botanical bloom silhouette loop on pure black.',
-    durationLabel: '6.8s',
+    description: '7.2s procedural chiaroscuro lotus bloom loop on pure black.',
+    durationLabel: '7.2s',
   },
 
   // Golden Mandala Motion Loops (15s)

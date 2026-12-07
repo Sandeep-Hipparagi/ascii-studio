@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { ArrowRight, Lock, Scale } from 'lucide-react';
-import { GITHUB_REPO_URL, LICENSE_URL } from '../../lib/siteConfig';
+import { CREDITS_URL, GITHUB_REPO_URL, LICENSE_URL } from '../../lib/siteConfig';
 
 export interface SiteFooterProps {
   readonly activeRoute: 'studio' | 'styles';
@@ -52,6 +52,15 @@ export function SiteFooter({ activeRoute }: SiteFooterProps) {
           >
             <Scale className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
             <span>MIT License</span>
+          </a>
+
+          <a
+            href={CREDITS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-8 items-center rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1 font-mono text-[11px] text-zinc-300 transition hover:border-zinc-600 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+          >
+            Credits
           </a>
 
           <a
