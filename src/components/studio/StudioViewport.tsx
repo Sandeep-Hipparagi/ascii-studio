@@ -197,18 +197,26 @@ export function StudioViewport({
     setPan({ x: 0, y: 0 });
   }, []);
 
-  // Native non-passive wheel listener for smooth cursor-centered 0.5x..4x zoom
+  const stepZoom = useCallback((factor: number) => {
+    const cur = viewRef.current;
+    const nextZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cur.zoom * factor));
+    viewRef.current = { ...cur, zoom: nextZoom };
+    setZoom(nextZoom);
+  }, []);
+
+  // Native wheel listener: zoom on Ctrl/Cmd+Wheel or trackpad pinch; allow normal page scroll otherwise
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     const handleWheel = (e: globalThis.WheelEvent): void => {
+      if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
 
       const cur = viewRef.current;
-      const factor = Math.exp(-e.deltaY * 0.0015);
+      const factor = Math.exp(-e.deltaY * 0.0025);
       const nextZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cur.zoom * factor));
       if (Math.abs(nextZoom - cur.zoom) < 1e-4) return;
 
@@ -283,6 +291,9 @@ export function StudioViewport({
   ]);
 
   const handleStagePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch' && !isInteractiveSeeding && viewRef.current.zoom <= 1.01) {
+      return;
+    }
     const wantsPan = !isInteractiveSeeding || e.button === 1 || e.shiftKey;
     if (wantsPan && (e.button === 0 || e.button === 1)) {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -451,7 +462,9 @@ export function StudioViewport({
         onPointerMove={handleStagePointerMove}
         onPointerUp={handleStagePointerUp}
         onPointerCancel={handleStagePointerUp}
-        className={`relative h-full w-full touch-none ${
+        className={`relative h-full w-full ${
+          isInteractiveSeeding || zoom > 1.01 ? 'touch-none' : 'touch-pan-y'
+        } ${
           isInteractiveSeeding
             ? 'cursor-crosshair'
             : isPanning
@@ -550,20 +563,38 @@ export function StudioViewport({
           <span className="text-emerald-300">{backendLabel}</span>
         </div>
 
-        <button
-          type="button"
-          onClick={resetZoomAndPan}
-          title="Reset zoom and pan to 100% (Scroll wheel to zoom, drag to pan)"
-          aria-label={isZoomModified ? `Reset zoom from ${zoomPercent}% to 100%` : 'Zoom level 100%'}
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-mono backdrop-blur-md shadow-lg transition ${
-            isZoomModified
-              ? 'border-emerald-500/50 bg-emerald-950/80 text-emerald-200 hover:bg-emerald-900/80'
-              : 'border-zinc-800/90 bg-zinc-900/80 text-zinc-300 hover:bg-zinc-800/90'
-          }`}
-        >
-          <span>{zoomPercent}%</span>
-          {isZoomModified && <span className="text-emerald-300">Reset</span>}
-        </button>
+        <div className="inline-flex items-center rounded-full border border-zinc-800/90 bg-zinc-900/80 font-mono text-[11px] backdrop-blur-md shadow-lg">
+          <button
+            type="button"
+            onClick={() => stepZoom(0.8)}
+            aria-label="Zoom out"
+            className="rounded-l-full px-2 py-1.5 text-zinc-300 transition hover:bg-zinc-800/90 hover:text-white"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            onClick={resetZoomAndPan}
+            title="Ctrl/Cmd + Scroll or Pinch to zoom · Click to reset to 100%"
+            aria-label={isZoomModified ? `Reset zoom from ${zoomPercent}% to 100%` : 'Zoom level 100%'}
+            className={`inline-flex items-center gap-1.5 px-2 py-1.5 transition ${
+              isZoomModified
+                ? 'bg-emerald-950/80 text-emerald-200 hover:bg-emerald-900/80'
+                : 'text-zinc-300 hover:bg-zinc-800/90'
+            }`}
+          >
+            <span>{zoomPercent}%</span>
+            {isZoomModified && <span className="text-emerald-300">Reset</span>}
+          </button>
+          <button
+            type="button"
+            onClick={() => stepZoom(1.25)}
+            aria-label="Zoom in"
+            className="rounded-r-full px-2 py-1.5 text-zinc-300 transition hover:bg-zinc-800/90 hover:text-white"
+          >
+            +
+          </button>
+        </div>
       </div>
 
       {/* WebGL2 Context Lost Recovery Overlay */}
