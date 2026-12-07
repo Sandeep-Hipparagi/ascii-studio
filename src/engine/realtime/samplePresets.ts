@@ -67,8 +67,8 @@ export const CURATED_SAMPLE_ASSETS: readonly CuratedSampleAsset[] = [
     label: 'Eye (Motion Loop)',
     category: 'video',
     src: '/motion/eye.mp4',
-    description: '8.6s 4:5 monochrome procedural eye blink study tuned for Poster Glyph.',
-    durationLabel: '8.6s',
+    description: '10.6s 4:5 monochrome grayscale eye blink loop tuned for Poster Glyph.',
+    durationLabel: '10.6s',
   },
   {
     id: 'eye-alt',

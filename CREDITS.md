@@ -14,6 +14,6 @@ ASCII Studio is open-source software licensed under the [MIT License](./LICENSE)
 - **WebGL2 Instanced Renderer & GLSL ES 3.00 Kernels** — Built in-house cleanly using standard browser WebGL2, Web Audio API, and Web Worker Transferables.
 
 ## Sample Media & Motion Loops (`/public/motion` & `/public/samples`)
-- **`public/motion/eye.*`**, **`eye-alt.*`**, **`flower-bloom.*`** — 100% originally synthesized procedural chiaroscuro grayscale loops encoded at `720×900` (`4:5`) via `scripts/prep-media.mjs` + FFmpeg/VP9/H.264/WebP.
-  - *TODO (Optional future enhancement):* Replace any source clip in `/media-src/*.mp4` with your own camera-captured monochrome footage and run `npm run prep:media` to regenerate normalized web twins.
+- **`public/motion/eye-alt.*`** & **`flower-bloom.*`** — 100% originally synthesized procedural chiaroscuro grayscale loops encoded at `720×900` (`4:5`) via `scripts/prep-media.mjs` + FFmpeg/VP9/H.264/WebP.
+- **`public/motion/eye.*`** (`10.6s` hero study) — Restored per owner preference on the Home Hero section (`TODO`: swap `media-src/eye.mp4` and re-run `npm run prep:media` whenever replacing with newly filmed master footage).
 - **`public/samples/*.jpg` & `.mp4`** — Studio curated calibration, dance portrait, and procedural mandala loops bundled for offline/local client-side rendering.
