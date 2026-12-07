@@ -31,8 +31,8 @@
 
   /* Typography Hierarchy */
   --text-primary: #f4f4f5;
-  --text-secondary: #a1a1aa;
-  --text-muted: #8e8e98;
+  --text-secondary: #d4d4d8;
+  --text-muted: #a1a1aa;
 
   /* Signal & Telemetry Accents */
   --accent-signal: #10b981;

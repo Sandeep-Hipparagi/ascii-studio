@@ -75,6 +75,28 @@ const DEFAULT_AUDIO_STATE: AudioAnalyzerState = {
 const MAX_MEDIA_FILE_BYTES = 64 * 1024 * 1024; // 64 MB upload ceiling
 const MAX_MEDIA_DIM_PX = 8192; // 8K per-side decode ceiling (main-thread DoS guard)
 
+function formatDevicePermissionError(
+  err: unknown,
+  kind: 'camera' | 'microphone'
+): Error {
+  const label = kind === 'camera' ? 'Camera' : 'Microphone';
+  const name = err instanceof Error ? err.name : '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return new Error(
+      `${label} permission was denied. Enable ${kind} access in browser site settings and retry.`
+    );
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return new Error(`No ${kind} device was detected on this system.`);
+  }
+  if (name === 'NotReadableError') {
+    return new Error(`${label} is currently busy or locked by another application.`);
+  }
+  return err instanceof Error
+    ? err
+    : new Error(`Unable to access ${kind}.`);
+}
+
 const SERVER_SNAPSHOT: AsciiEngineSnapshot = {
   sourceKind: 'media',
   activeStyleId: 'classic-density',
@@ -423,7 +445,13 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
 
       if (file.size > MAX_MEDIA_FILE_BYTES) {
         throw new Error(
-          `File too large (${(file.size / 1048576).toFixed(0)} MB). Maximum is 64 MB.`
+          `File too large (${(file.size / 1048576).toFixed(1)} MB). Maximum allowed size is 64 MB.`
+        );
+      }
+
+      if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
+        throw new Error(
+          `Unsupported file type (${file.type || 'unknown'}). Upload or drop an image or video file.`
         );
       }
 
@@ -547,10 +575,15 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
       throw new Error('Webcam access is unavailable in this browser context.');
     }
 
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
-      audio: false,
-    });
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+        audio: false,
+      });
+    } catch (err) {
+      throw formatDevicePermissionError(err, 'camera');
+    }
     sampleRequestSeqRef.current += 1;
     hasCustomMediaRef.current = true;
     revokeObjectUrl();
@@ -616,11 +649,15 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
       return;
     }
 
-    const next = await analyzer.startMicrophone((bands) => {
-      engineRef.current?.setAudioBands(bands[0], bands[1], bands[2], bands[3]);
-    });
-    setAudioState(next);
-    ensureAudioGenerativeTarget(engine);
+    try {
+      const next = await analyzer.startMicrophone((bands) => {
+        engineRef.current?.setAudioBands(bands[0], bands[1], bands[2], bands[3]);
+      });
+      setAudioState(next);
+      ensureAudioGenerativeTarget(engine);
+    } catch (err) {
+      throw formatDevicePermissionError(err, 'microphone');
+    }
   }, [ensureAudioGenerativeTarget, getAudioAnalyzer, stopAudio]);
 
   const loadAudioFile = useCallback(

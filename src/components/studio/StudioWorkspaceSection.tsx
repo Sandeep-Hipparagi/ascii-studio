@@ -168,31 +168,49 @@ export function StudioWorkspaceSection({
         />
       </section>
 
-      {/* Mobile Inspector Scrim Backdrop */}
+      {/* Mobile Bottom-Sheet Scrim Backdrop */}
       {sidebarOpen && (
         <div
           aria-hidden="true"
           onClick={() => onSetSidebarOpen(false)}
-          className="absolute inset-0 z-20 bg-black/60 backdrop-blur-[1px] md:hidden"
+          className="fixed inset-0 z-40 bg-black/70 backdrop-blur-[1px] md:hidden"
         />
       )}
 
-      {/* Docked Desktop Inspector / Collapsible Mobile Drawer */}
+      {/* Docked Desktop Inspector / Mobile Bottom-Sheet Controls */}
       {sidebarOpen && (
-        <div className="absolute inset-y-0 right-0 z-30 w-80 max-w-[88vw] border-l border-[var(--border-subtle)] bg-[var(--bg-panel)] shadow-2xl md:static md:w-[360px] lg:w-[384px] md:shadow-none">
-          <StyleControlsPanel
-            snapshot={snapshot}
-            onSelectStyle={setStyle}
-            onUpdateUniform={updateUniform}
-            onResetStyle={resetStyle}
-            onSetFontSize={setFontSize}
-            onSetFilterMode={setFilterMode}
-            onSetRamp={setRamp}
-            onSortRampByVisualDensity={sortRampByVisualDensity}
-            onSetGrading={setGrading}
-            onSetPalette={setPalette}
-            onSetPostFx={setPostFx}
-          />
+        <div
+          role="dialog"
+          aria-label="Style parameters inspector"
+          className="fixed inset-x-0 bottom-0 z-50 flex max-h-[78dvh] flex-col rounded-t-2xl border-t border-zinc-700 bg-[var(--bg-panel)] shadow-2xl md:static md:inset-auto md:z-auto md:max-h-none md:w-[360px] lg:w-[384px] md:rounded-none md:border-t-0 md:border-l md:border-[var(--border-subtle)] md:shadow-none"
+        >
+          <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2 md:hidden">
+            <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-zinc-300">
+              Style Controls
+            </span>
+            <button
+              type="button"
+              onClick={() => onSetSidebarOpen(false)}
+              className="inline-flex min-h-11 items-center rounded-md border border-zinc-700 bg-zinc-900 px-3 text-xs font-medium text-zinc-100 hover:bg-zinc-800"
+            >
+              Done
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <StyleControlsPanel
+              snapshot={snapshot}
+              onSelectStyle={setStyle}
+              onUpdateUniform={updateUniform}
+              onResetStyle={resetStyle}
+              onSetFontSize={setFontSize}
+              onSetFilterMode={setFilterMode}
+              onSetRamp={setRamp}
+              onSortRampByVisualDensity={sortRampByVisualDensity}
+              onSetGrading={setGrading}
+              onSetPalette={setPalette}
+              onSetPostFx={setPostFx}
+            />
+          </div>
         </div>
       )}
 

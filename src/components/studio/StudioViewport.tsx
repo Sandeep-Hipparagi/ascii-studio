@@ -497,11 +497,22 @@ export function StudioViewport({
           <div className="h-full w-full" style={stageTransformStyle}>
             <canvas
               ref={canvasRef}
+              role="img"
+              aria-label={`ASCII Studio live ${snapshot.activeStyleId ?? 'ascii'} canvas rendering ${snapshot.cols} by ${snapshot.rows} characters`}
               className="pointer-events-none block h-full w-full"
             />
           </div>
         </div>
       </div>
+
+      {/* Screen-reader status announcement for mode, grid resolution, and errors */}
+      <p role="status" aria-live="polite" className="sr-only">
+        {mediaError
+          ? `Alert: ${mediaError}`
+          : snapshot.isContextLost
+            ? 'WebGL2 context lost, awaiting recovery.'
+            : `${snapshot.isPlaying ? 'Playing' : 'Idle'}, style ${snapshot.activeStyleId ?? 'custom'}, grid ${snapshot.cols} by ${snapshot.rows}`}
+      </p>
 
       {/* Draggable Vertical Before / After Split Handle */}
       {isCompareActive && (
@@ -568,7 +579,7 @@ export function StudioViewport({
             type="button"
             onClick={() => stepZoom(0.8)}
             aria-label="Zoom out"
-            className="rounded-l-full px-2 py-1.5 text-zinc-300 transition hover:bg-zinc-800/90 hover:text-white"
+            className="inline-flex min-h-7 min-w-7 max-md:min-h-11 max-md:min-w-11 items-center justify-center rounded-l-full px-2 py-1 text-zinc-300 transition hover:bg-zinc-800/90 hover:text-white"
           >
             −
           </button>
@@ -577,7 +588,7 @@ export function StudioViewport({
             onClick={resetZoomAndPan}
             title="Ctrl/Cmd + Scroll or Pinch to zoom · Click to reset to 100%"
             aria-label={isZoomModified ? `Reset zoom from ${zoomPercent}% to 100%` : 'Zoom level 100%'}
-            className={`inline-flex items-center gap-1.5 px-2 py-1.5 transition ${
+            className={`inline-flex min-h-7 max-md:min-h-11 items-center gap-1.5 px-2 py-1 tabular-nums transition ${
               isZoomModified
                 ? 'bg-emerald-950/80 text-emerald-200 hover:bg-emerald-900/80'
                 : 'text-zinc-300 hover:bg-zinc-800/90'
@@ -590,7 +601,7 @@ export function StudioViewport({
             type="button"
             onClick={() => stepZoom(1.25)}
             aria-label="Zoom in"
-            className="rounded-r-full px-2 py-1.5 text-zinc-300 transition hover:bg-zinc-800/90 hover:text-white"
+            className="inline-flex min-h-7 min-w-7 max-md:min-h-11 max-md:min-w-11 items-center justify-center rounded-r-full px-2 py-1 text-zinc-300 transition hover:bg-zinc-800/90 hover:text-white"
           >
             +
           </button>
@@ -648,13 +659,13 @@ export function StudioViewport({
       )}
 
       {/* Floating Bottom Playback & Input Dock */}
-      <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-zinc-800/90 bg-zinc-900/85 px-2.5 py-1.5 text-xs text-zinc-200 shadow-2xl backdrop-blur-md">
+      <div className="absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-2xl sm:rounded-full border border-zinc-800/90 bg-zinc-900/90 px-2 py-1.5 text-xs text-zinc-200 shadow-2xl backdrop-blur-md">
         <button
           type="button"
           onClick={onTogglePlay}
           title="Play / Pause (Space)"
           aria-label={snapshot.isPlaying ? 'Pause' : 'Play'}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-zinc-800 text-white hover:bg-zinc-700 transition"
+          className="inline-flex h-8 w-8 max-md:h-11 max-md:w-11 items-center justify-center rounded-full bg-zinc-800 text-white hover:bg-zinc-700 transition"
         >
           {snapshot.isPlaying ? (
             <Pause className="h-3.5 w-3.5" />
@@ -667,8 +678,8 @@ export function StudioViewport({
           type="button"
           onClick={handleWebcamClick}
           title="Toggle Webcam"
-          aria-label={snapshot.isWebcamActive ? 'Disable webcam' : 'Enable webcam'}
-          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium transition ${
+          aria-label={snapshot.isWebcamActive ? 'Disable webcam' : 'Webcam input'}
+          className={`inline-flex min-h-8 max-md:min-h-11 max-md:min-w-11 items-center justify-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1.5 font-medium transition ${
             snapshot.isWebcamActive
               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
               : 'hover:bg-zinc-800 text-zinc-300'
@@ -705,7 +716,7 @@ export function StudioViewport({
           onClick={() => fileInputRef.current?.click()}
           title="Upload Image or Video"
           aria-label="Upload image or video"
-          className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium text-zinc-300 hover:bg-zinc-800 transition"
+          className="inline-flex min-h-8 max-md:min-h-11 max-md:min-w-11 items-center justify-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1.5 font-medium text-zinc-300 hover:bg-zinc-800 transition"
         >
           <Upload className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Upload</span>
@@ -717,10 +728,10 @@ export function StudioViewport({
             type="button"
             onClick={() => setSamplesOpen((o) => !o)}
             title="Choose Sample Preset"
-            aria-label="Choose sample preset"
+            aria-label="Samples — choose preset"
             aria-expanded={samplesOpen}
             aria-haspopup="menu"
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium transition ${
+            className={`inline-flex min-h-8 max-md:min-h-11 max-md:min-w-11 items-center justify-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1.5 font-medium transition ${
               samplesOpen
                 ? 'bg-zinc-800 text-white'
                 : 'text-zinc-300 hover:bg-zinc-800'
@@ -790,7 +801,7 @@ export function StudioViewport({
           onClick={onResetSimulation}
           title="Reset Simulation / Seed"
           aria-label="Reset simulation"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-300 hover:bg-zinc-800 transition"
+          className="inline-flex h-8 w-8 max-md:h-11 max-md:w-11 items-center justify-center rounded-full text-zinc-300 hover:bg-zinc-800 transition"
         >
           <RotateCcw className="h-3.5 w-3.5" />
         </button>
@@ -800,9 +811,9 @@ export function StudioViewport({
             type="button"
             onClick={() => setCompareEnabled((v) => !v)}
             aria-pressed={isCompareActive}
-            aria-label="Toggle before and after split comparison"
+            aria-label="Compare before and after split"
             title="Before / After Split Comparison"
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 font-medium transition ${
+            className={`inline-flex min-h-8 max-md:min-h-11 max-md:min-w-11 items-center justify-center gap-1.5 rounded-full px-2.5 py-1.5 font-medium transition ${
               isCompareActive
                 ? 'border border-emerald-500/40 bg-emerald-500/20 text-emerald-300'
                 : 'text-zinc-300 hover:bg-zinc-800'
@@ -826,10 +837,10 @@ export function StudioViewport({
               }
               aria-label={
                 audioState.active && audioState.source === 'mic'
-                  ? 'Disable audio microphone'
-                  : 'Enable audio microphone'
+                  ? 'Disable Audio Mic'
+                  : 'Audio Mic input'
               }
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 font-medium transition ${
+              className={`inline-flex min-h-8 max-md:min-h-11 max-md:min-w-11 items-center justify-center gap-1.5 rounded-full px-2.5 py-1.5 font-medium transition ${
                 audioState.active && audioState.source === 'mic'
                   ? 'border border-emerald-500/40 bg-emerald-500/20 text-emerald-300'
                   : 'text-zinc-300 hover:bg-zinc-800'
@@ -866,7 +877,7 @@ export function StudioViewport({
                 onClick={onStopAudio}
                 title={`Stop Audio: ${audioState.label ?? 'Track'}`}
                 aria-label="Stop audio playback"
-                className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/20 px-2.5 py-1.5 font-medium text-sky-200 hover:bg-sky-500/30 transition"
+                className="inline-flex min-h-8 max-md:min-h-11 items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/20 px-2.5 py-1.5 font-medium text-sky-200 hover:bg-sky-500/30 transition"
               >
                 <VolumeX className="h-3.5 w-3.5" />
                 <span className="hidden max-w-[90px] truncate sm:inline">
@@ -878,8 +889,8 @@ export function StudioViewport({
                 type="button"
                 onClick={() => audioInputRef.current?.click()}
                 title="Load or Drop Audio Track (.mp3, .wav, .ogg)"
-                aria-label="Load audio file"
-                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 font-medium text-zinc-300 hover:bg-zinc-800 transition"
+                aria-label="Drop Audio file"
+                className="inline-flex min-h-8 max-md:min-h-11 max-md:min-w-11 items-center justify-center gap-1.5 rounded-full px-2.5 py-1.5 font-medium text-zinc-300 hover:bg-zinc-800 transition"
               >
                 <Music className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Drop Audio</span>
@@ -895,7 +906,7 @@ export function StudioViewport({
           onClick={onOpenExport}
           title="Export ASCII (Cmd/Ctrl+E)"
           aria-label="Export ASCII artwork"
-          className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3.5 py-1.5 font-semibold text-zinc-950 hover:bg-emerald-400 transition"
+          className="inline-flex min-h-8 max-md:min-h-11 items-center gap-1.5 rounded-full bg-emerald-500 px-3.5 py-1.5 font-semibold text-zinc-950 hover:bg-emerald-400 transition"
         >
           <Download className="h-3.5 w-3.5" />
           <span>Export</span>

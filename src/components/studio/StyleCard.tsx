@@ -57,7 +57,8 @@ export interface StyleCardProps {
 export function StyleCard({ plugin }: StyleCardProps) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const active = hovered || focused;
+  const [pinnedActive, setPinnedActive] = useState(false);
+  const active = hovered || focused || pinnedActive;
   const badge = getCapabilityBadge(plugin);
   const launchHref = `/?style=${encodeURIComponent(plugin.id)}`;
 
@@ -87,23 +88,25 @@ export function StyleCard({ plugin }: StyleCardProps) {
           </span>
         </div>
 
-        <div
-          className={`pointer-events-none absolute top-2.5 right-2.5 rounded border border-zinc-800/90 bg-zinc-950/85 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 backdrop-blur-sm transition-opacity duration-200 ${
-            active ? 'opacity-100' : 'opacity-70'
+        <button
+          type="button"
+          onClick={() => setPinnedActive((v) => !v)}
+          aria-pressed={pinnedActive}
+          aria-label={`${pinnedActive ? 'Pause' : 'Animate'} preview for ${plugin.name}`}
+          className={`absolute top-2 right-2 z-10 inline-flex min-h-7 max-md:min-h-11 items-center rounded border px-2 py-1 font-mono text-[10px] font-medium backdrop-blur-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
+            active
+              ? 'border-emerald-500/50 bg-zinc-950/95 text-emerald-200'
+              : 'border-zinc-700/90 bg-zinc-950/85 text-zinc-200 hover:border-zinc-500'
           }`}
         >
-          {plugin.id === 'poster-glyph'
+          {plugin.mode === 'realtime'
             ? active
-              ? 'Animating'
-              : 'Hover: Animate'
-            : plugin.mode === 'realtime'
-              ? active
-                ? 'Live Motion'
-                : 'Hover: Animate'
-              : active
-                ? 'Live Shader'
-                : 'Hover: Animate'}
-        </div>
+              ? 'Live Motion'
+              : 'Animate'
+            : active
+              ? 'Live Shader'
+              : 'Animate'}
+        </button>
       </div>
 
       {/* Metadata & Launch Action */}
@@ -134,8 +137,8 @@ export function StyleCard({ plugin }: StyleCardProps) {
 
           <Link
             href={launchHref}
-            aria-label={`Try ${plugin.name} in Studio`}
-            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-100 transition group-hover:border-emerald-500/60 group-hover:bg-emerald-500/15 group-hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            aria-label={`Try this style: ${plugin.name}`}
+            className="inline-flex min-h-8 max-md:min-h-11 items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-100 transition group-hover:border-emerald-500/60 group-hover:bg-emerald-500/15 group-hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
           >
             <span>Try this style</span>
             <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />

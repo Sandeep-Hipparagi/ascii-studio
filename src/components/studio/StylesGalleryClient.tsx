@@ -241,7 +241,7 @@ export function StylesGalleryClient() {
                       type="button"
                       onClick={() => triggerClipReplay(clip.id)}
                       aria-label={`Replay ${clip.title}`}
-                      className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[10px] font-medium text-zinc-200 transition hover:border-zinc-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                      className="inline-flex min-h-7 max-md:min-h-11 shrink-0 items-center gap-1 rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[10px] font-medium text-zinc-200 transition hover:border-zinc-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
                     >
                       <RotateCcw className="h-3 w-3" />
                       <span>Replay</span>
