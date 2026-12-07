@@ -1,0 +1,497 @@
+'use client';
+
+import React, {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+
+import { AsciiEngine } from '../../engine/core/AsciiEngine';
+import { getStyleById } from '../../registry';
+import type { UniformValue } from '../../registry/types';
+
+export interface AsciiMotionProps {
+  /** Video (.mp4 / .webm) or image (.webp / .jpg / .png) source URL. */
+  readonly src: string;
+  /** Optional WebM twin URL (auto-inferred for `/motion/*.mp4` if omitted). */
+  readonly webmSrc?: string | null;
+  /** Lightweight poster image shown immediately for LCP before video loads. */
+  readonly poster?: string;
+  /** Registered style ID (defaults to `'poster-glyph'`). */
+  readonly style?: string;
+  /** Parameter overrides passed to the active style plugin. */
+  readonly params?: Readonly<Record<string, UniformValue>>;
+  /** Extra classes on the outer frame wrapper. */
+  readonly className?: string;
+  /** CSS aspect-ratio (defaults to `'4 / 5'`). */
+  readonly aspectRatio?: string;
+  /** Accessible description for the rendered canvas (`role="img"`). */
+  readonly ariaLabel?: string;
+  /** Elevate poster priority when this component is the page LCP element. */
+  readonly priority?: boolean;
+  /** Allows callers (e.g. card grid budgets) to pause/resume live playback. */
+  readonly animate?: boolean;
+  /** Replays the style's reveal wipe when hovered with a fine pointer. */
+  readonly replayOnHover?: boolean;
+  /** Incrementing counter that programmatically replays the reveal animation. */
+  readonly replayKey?: number;
+  /** Optional static ASCII fallback rendered if both WebGL2 and Canvas2D fail. */
+  readonly fallbackAscii?: string;
+  /** Optional callback invoked when responsive grid dimensions change. */
+  readonly onGridChange?: (cols: number, rows: number) => void;
+}
+
+const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v)(\?.*)?$/i;
+
+function isVideoSource(src: string): boolean {
+  return VIDEO_EXT_RE.test(src);
+}
+
+function inferWebmTwin(src: string, webmSrc?: string | null): string | null {
+  if (webmSrc === null) return null;
+  if (typeof webmSrc === 'string' && webmSrc.length > 0) return webmSrc;
+  if (/\.mp4(\?.*)?$/i.test(src) && src.startsWith('/motion/')) {
+    return src.replace(/\.mp4(\?.*)?$/i, '.webm$1');
+  }
+  return null;
+}
+
+function scheduleAfterIdle(fn: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const w = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  if (typeof w.requestIdleCallback === 'function') {
+    const idleId = w.requestIdleCallback(fn, { timeout: 600 });
+    return () => w.cancelIdleCallback?.(idleId);
+  }
+  const timer = window.setTimeout(fn, 120);
+  return () => window.clearTimeout(timer);
+}
+
+/**
+ * Reusable responsive ASCII motion canvas component powered by ASCII Studio's
+ * single-draw-call WebGL2 instanced glyph renderer (with Canvas2D and poster/pre
+ * fallbacks). Automatically pauses off-screen and on hidden tabs, respects
+ * `prefers-reduced-motion`, and caps `devicePixelRatio` at 2.
+ */
+export function AsciiMotion({
+  src,
+  webmSrc,
+  poster,
+  style = 'poster-glyph',
+  params,
+  className = '',
+  aspectRatio = '4 / 5',
+  ariaLabel,
+  priority = false,
+  animate = true,
+  replayOnHover = false,
+  replayKey = 0,
+  fallbackAscii,
+  onGridChange,
+}: AsciiMotionProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<AsciiEngine | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const onGridChangeRef = useRef(onGridChange);
+  const paramsKey = JSON.stringify(params ?? {});
+  const paramsRef = useRef(params);
+
+  useEffect(() => {
+    onGridChangeRef.current = onGridChange;
+  }, [onGridChange]);
+
+  useEffect(() => {
+    paramsRef.current = params;
+  }, [params, paramsKey]);
+
+  const [isVisible, setIsVisible] = useState(false);
+  const [isTabVisible, setIsTabVisible] = useState(true);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [canvasReady, setCanvasReady] = useState(false);
+  const [renderFailed, setRenderFailed] = useState(false);
+  const videoCreatedKeyRef = useRef<string | null>(null);
+
+  // Sync `prefers-reduced-motion`
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setReducedMotion(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Sync document tab visibility
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncVisibility = () => setIsTabVisible(document.visibilityState === 'visible');
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => document.removeEventListener('visibilitychange', syncVisibility);
+  }, []);
+
+  // Pause when scrolled off-screen
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.target === el) {
+            setIsVisible(entry.isIntersecting);
+          }
+        }
+      },
+      { rootMargin: '120px', threshold: 0.05 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Initialize AsciiEngine, ResizeObserver, and font refresh
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
+
+    let engine: AsciiEngine;
+    try {
+      const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+      const cellParam =
+        typeof paramsRef.current?.cellSize === 'number' ? paramsRef.current.cellSize : 11.25;
+      engine = new AsciiEngine(canvas, {
+        fontSizeCssPx: cellParam,
+        dpr,
+      });
+    } catch {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setRenderFailed(true);
+      return;
+    }
+
+    if (!engine.getSnapshot() || engine.getSnapshot().isContextLost) {
+      engine.dispose();
+      setRenderFailed(true);
+      return;
+    }
+
+    engineRef.current = engine;
+    setRenderFailed(false);
+
+    if (style === 'poster-glyph') {
+      engine.setPalette({
+        colorMode: 'source',
+        fgRgba: [255, 255, 255, 255],
+        bgRgba: [0, 0, 0, 255],
+      });
+    } else {
+      engine.setPalette({
+        colorMode: 'monochrome',
+        fgRgba: [244, 244, 245, 255],
+        bgRgba: [0, 0, 0, 255],
+      });
+    }
+
+    const plugin = getStyleById(style) ?? getStyleById('poster-glyph');
+    if (plugin) {
+      engine.setStylePlugin(plugin, paramsRef.current);
+    }
+
+    let lastCols = -1;
+    let lastRows = -1;
+    const syncSize = () => {
+      const rect = container.getBoundingClientRect();
+      const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+      if (rect.width > 0 && rect.height > 0) {
+        engine.resize(rect.width, rect.height, dpr);
+        const snap = engine.getSnapshot();
+        if (snap.cols !== lastCols || snap.rows !== lastRows) {
+          lastCols = snap.cols;
+          lastRows = snap.rows;
+          onGridChangeRef.current?.(snap.cols, snap.rows);
+        }
+      }
+    };
+
+    syncSize();
+    const resizeObserver = new ResizeObserver(syncSize);
+    resizeObserver.observe(container);
+
+    let cancelled = false;
+    void engine.refreshFonts().then((rebuilt) => {
+      if (!cancelled && rebuilt) {
+        syncSize();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      resizeObserver.disconnect();
+      engine.dispose();
+      engineRef.current = null;
+      setCanvasReady(false);
+    };
+  }, [style]);
+
+  // Apply runtime parameter updates & reduced-motion state
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setReducedMotion(reducedMotion);
+    const currentParams = paramsRef.current;
+    if (currentParams) {
+      for (const [key, val] of Object.entries(currentParams)) {
+        if (val !== undefined) {
+          engine.updateUniform(key, val);
+        }
+      }
+    }
+    const snap = engine.getSnapshot();
+    onGridChangeRef.current?.(snap.cols, snap.rows);
+  }, [paramsKey, reducedMotion, style]);
+
+  // Trigger reveal replay on explicit replayKey increment
+  useEffect(() => {
+    if (replayKey <= 0 || reducedMotion) return;
+    engineRef.current?.replayReveal();
+  }, [replayKey, reducedMotion]);
+
+  // Load poster/image immediately on mount; reset video on src/style change
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+
+    let cancelled = false;
+    const videoSrc = isVideoSource(src);
+    const immediateImgUrl = videoSrc ? poster : src;
+    let posterImg: HTMLImageElement | null = null;
+    videoCreatedKeyRef.current = null;
+
+    const cleanupVideo = () => {
+      const v = videoRef.current;
+      if (!v) return;
+      v.onloadeddata = null;
+      v.onerror = null;
+      v.pause();
+      while (v.firstChild) {
+        v.removeChild(v.firstChild);
+      }
+      v.removeAttribute('src');
+      v.load();
+      videoRef.current = null;
+    };
+
+    cleanupVideo();
+
+    if (immediateImgUrl) {
+      posterImg = new Image();
+      posterImg.crossOrigin = 'anonymous';
+      posterImg.decoding = 'async';
+      posterImg.onload = () => {
+        if (cancelled || engineRef.current !== engine) return;
+        if (!videoRef.current) {
+          engine.setMediaInput(posterImg);
+          setCanvasReady(true);
+        }
+      };
+      posterImg.onerror = () => {
+        if (!cancelled && !videoSrc) {
+          setRenderFailed(true);
+        }
+      };
+      posterImg.src = immediateImgUrl;
+    }
+
+    return () => {
+      cancelled = true;
+      if (posterImg) {
+        posterImg.onload = null;
+        posterImg.onerror = null;
+      }
+      cleanupVideo();
+      videoCreatedKeyRef.current = null;
+    };
+  }, [poster, src, style]);
+
+  // Lazily create & load <video> after idle ONLY once visible & animate=true & !reducedMotion
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || !isVisible || !animate || reducedMotion || !isVideoSource(src)) {
+      return;
+    }
+
+    const sourceKey = `${src}|${webmSrc ?? ''}|${style}`;
+    if (videoCreatedKeyRef.current === sourceKey && videoRef.current) {
+      return;
+    }
+
+    let cancelled = false;
+    const cancelIdle = scheduleAfterIdle(() => {
+      if (cancelled || engineRef.current !== engine) return;
+      if (videoCreatedKeyRef.current === sourceKey && videoRef.current) return;
+
+      videoCreatedKeyRef.current = sourceKey;
+      const video = document.createElement('video');
+      video.crossOrigin = 'anonymous';
+      video.muted = true;
+      video.playsInline = true;
+      video.loop = true;
+      video.preload = 'metadata';
+      video.setAttribute('muted', '');
+      video.setAttribute('playsinline', '');
+
+      const webm = inferWebmTwin(src, webmSrc);
+      if (webm) {
+        const sWebm = document.createElement('source');
+        sWebm.src = webm;
+        sWebm.type = 'video/webm';
+        video.appendChild(sWebm);
+      }
+      const sMp4 = document.createElement('source');
+      sMp4.src = src;
+      sMp4.type = src.endsWith('.webm') ? 'video/webm' : 'video/mp4';
+      video.appendChild(sMp4);
+
+      videoRef.current = video;
+
+      video.onloadeddata = () => {
+        if (cancelled || engineRef.current !== engine || videoRef.current !== video) return;
+        engine.setMediaInput(video);
+        setCanvasReady(true);
+        if (isVisible && isTabVisible && animate && !reducedMotion) {
+          void video.play().catch(() => {});
+          engine.setPlaying(true);
+        } else {
+          video.pause();
+          engine.setPlaying(false);
+        }
+      };
+      video.onerror = () => {
+        if (cancelled || videoRef.current !== video) return;
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        videoRef.current = null;
+        if (!poster) {
+          setRenderFailed(true);
+        }
+      };
+
+      video.load();
+    });
+
+    return () => {
+      cancelled = true;
+      cancelIdle();
+    };
+  }, [animate, isTabVisible, isVisible, poster, reducedMotion, src, style, webmSrc]);
+
+  // Pause/resume playback cleanly on visibility & intersection changes
+  useEffect(() => {
+    const engine = engineRef.current;
+    const video = videoRef.current;
+    const shouldRun = animate && isVisible && isTabVisible && !reducedMotion;
+
+    if (video) {
+      if (shouldRun) {
+        if (video.readyState >= 2) {
+          void video.play().catch(() => {});
+        }
+      } else {
+        video.pause();
+      }
+    }
+
+    if (engine) {
+      engine.setPlaying(shouldRun);
+    }
+  }, [animate, isTabVisible, isVisible, reducedMotion]);
+
+  const handlePointerEnter = () => {
+    if (replayOnHover && !reducedMotion) {
+      engineRef.current?.replayReveal();
+    }
+  };
+
+  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (reducedMotion || e.pointerType === 'touch') return;
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    engineRef.current?.setPointerHover(true, normX, normY);
+  };
+
+  const handlePointerLeave = () => {
+    engineRef.current?.setPointerHover(false);
+  };
+
+  const containerStyle: CSSProperties = { aspectRatio };
+  const resolvedLabel = ariaLabel ?? `Animated ASCII motion artwork (${style})`;
+
+  return (
+    <div
+      ref={containerRef}
+      style={containerStyle}
+      onPointerEnter={handlePointerEnter}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+      className={`relative w-full overflow-hidden bg-black ${className}`}
+    >
+      {/* Poster image rendered immediately for zero-CLS & instant LCP */}
+      {poster && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={poster}
+          alt={renderFailed ? resolvedLabel : ''}
+          aria-hidden={renderFailed ? undefined : true}
+          width={720}
+          height={900}
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : 'low'}
+          decoding="async"
+          className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${
+            canvasReady && !renderFailed ? 'opacity-0' : 'opacity-100'
+          }`}
+        />
+      )}
+
+      {!renderFailed && (
+        <canvas
+          ref={canvasRef}
+          role="img"
+          aria-label={resolvedLabel}
+          className="block h-full w-full"
+        />
+      )}
+
+      {renderFailed && !poster && (
+        <pre
+          role="img"
+          aria-label={resolvedLabel}
+          className="flex h-full w-full items-center justify-center overflow-hidden bg-black p-4 font-mono text-[10px] leading-none text-zinc-200 select-none"
+        >
+          {fallbackAscii ??
+            [
+              '........KKKKKKKK........',
+              '.....KK||||||||||KK.....',
+              '...KK||▫▫▫▫■■▫▫▫▫||KK...',
+              '...KK||▫▫■■■■■■▫▫||KK...',
+              '.....KK||||||||||KK.....',
+              '........KKKKKKKK........',
+            ].join('\n')}
+        </pre>
+      )}
+    </div>
+  );
+}
