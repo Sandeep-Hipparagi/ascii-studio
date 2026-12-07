@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 
 import { formatStyleShortcutHint, styleRegistry } from '../../registry';
+import { GITHUB_REPO_URL } from '../../lib/siteConfig';
+import { GitHubMark } from './SiteFooter';
 
 export interface HeaderBarProps {
   readonly activeRoute: 'studio' | 'styles';
@@ -98,8 +100,19 @@ export function HeaderBar({
           </nav>
         </div>
 
-        {/* Right: Route Action CTA / Studio Inspector Toggle + Mobile Hamburger */}
+        {/* Right: Route Action CTA / Studio Inspector Toggle + GitHub + Mobile Hamburger */}
         <div className="flex items-center gap-2">
+          <a
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="GitHub repository"
+            title="View source on GitHub"
+            className="hidden min-h-8 items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 font-mono text-[11px] font-medium text-zinc-300 transition hover:border-zinc-700 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] sm:inline-flex"
+          >
+            <GitHubMark className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">GitHub</span>
+          </a>
           {activeRoute === 'studio' ? (
             <>
               <span className="hidden font-mono text-[11px] text-[var(--text-muted)] xl:inline">
@@ -187,6 +200,19 @@ export function HeaderBar({
                 {totalStyles} styles
               </span>
             </Link>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setMobileMenuOpen(false)}
+              className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-zinc-700"
+            >
+              <span className="inline-flex items-center gap-2">
+                <GitHubMark className="h-3.5 w-3.5 text-zinc-300" />
+                GitHub Source (MIT)
+              </span>
+              <span className="font-mono text-[10px] text-zinc-400">Repo</span>
+            </a>
           </div>
         </nav>
       )}
