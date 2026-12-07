@@ -12,7 +12,7 @@ import { HeaderBar } from '../components/studio/HeaderBar';
 import { StudioViewport } from '../components/studio/StudioViewport';
 import { StyleControlsPanel } from '../components/studio/StyleControlsPanel';
 import { useAsciiEngine } from '../hooks/useAsciiEngine';
-import { getStyleById, styleRegistry } from '../registry';
+import { getStyleById, resolveQuickStyleId, styleRegistry } from '../registry';
 
 const HERO_PARAGRAPH =
   'ASCII motion transforms images into dynamic grids of text characters, blending retro aesthetics with real-time WebGL2 shaders.';
@@ -152,9 +152,8 @@ export default function AsciiStudioPage() {
         return;
       }
 
-      if (!e.ctrlKey && !e.metaKey && !e.altKey && ((e.key >= '1' && e.key <= '9') || e.key === '0')) {
-        const idx = e.key === '0' ? 9 : Number(e.key) - 1;
-        const styleId = quickStyleIds[idx];
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const styleId = resolveQuickStyleId(e.key, quickStyleIds);
         if (styleId) {
           e.preventDefault();
           setStyle(styleId);
@@ -183,8 +182,10 @@ export default function AsciiStudioPage() {
 
       {/* Editorial Motion Hero Section */}
       <section
+        id="main-content"
+        tabIndex={-1}
         aria-labelledby="hero-motion-heading"
-        className="border-b border-[#222] bg-black"
+        className="border-b border-[#222] bg-black focus:outline-none"
       >
         <div className="mx-auto grid w-full max-w-7xl grid-cols-1 items-center gap-8 px-4 py-8 sm:px-8 sm:py-12 md:grid-cols-12 md:gap-10 lg:gap-14 lg:py-16">
           {/* Left Column (Typography Companion): stacked second on mobile */}
@@ -255,6 +256,7 @@ export default function AsciiStudioPage() {
               <span className="whitespace-nowrap">
                 FIG.01 / POSTER-GLYPH / {heroGrid.cols}×{heroGrid.rows}
               </span>
+              <span aria-hidden="true" className="hidden text-zinc-500 sm:inline">·</span>
               <span className="whitespace-nowrap">5 BANDS · EMA 0.35</span>
             </figcaption>
           </figure>

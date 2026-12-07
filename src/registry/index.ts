@@ -185,3 +185,28 @@ export function getDefaultParams(
 ): Record<string, UniformValue> {
   return styleRegistry.getDefaultParams(pluginOrId);
 }
+
+/**
+ * Maps numeric quick-switch keys ('1'..'9' -> 0..8, '0' -> 9) to registered style IDs.
+ */
+export function resolveQuickStyleId(
+  key: string,
+  styleIds: readonly string[] = styleRegistry.listAllStyles().map((s) => s.id)
+): string | undefined {
+  if (key >= '1' && key <= '9') {
+    return styleIds[Number(key) - 1];
+  }
+  if (key === '0') {
+    return styleIds[9];
+  }
+  return undefined;
+}
+
+/**
+ * Derives the studio keyboard legend string dynamically from the number of registered styles.
+ */
+export function formatStyleShortcutHint(totalStyles: number): string {
+  if (totalStyles >= 10) return '1–9, 0';
+  if (totalStyles <= 1) return '1';
+  return `1–${totalStyles}`;
+}

@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 
-import { styleRegistry } from '../../registry';
+import { formatStyleShortcutHint, styleRegistry } from '../../registry';
 
 export interface HeaderBarProps {
   readonly activeRoute: 'studio' | 'styles';
@@ -28,6 +28,7 @@ export function HeaderBar({
 }: HeaderBarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const totalStyles = styleRegistry.listAllStyles().length;
+  const shortcutRange = formatStyleShortcutHint(totalStyles);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -42,6 +43,9 @@ export function HeaderBar({
 
   return (
     <header className="relative z-40 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <div className="flex h-12 items-center justify-between px-4">
         {/* Left: Brand Identity + Primary Route Links */}
         <div className="flex items-center gap-4">
@@ -99,7 +103,7 @@ export function HeaderBar({
           {activeRoute === 'studio' ? (
             <>
               <span className="hidden font-mono text-[11px] text-[var(--text-muted)] xl:inline">
-                Space: Play/Pause · 1–9: Styles · ⌘/Ctrl+E: Export
+                Space: Play/Pause · {shortcutRange}: Styles ({totalStyles}) · ⌘/Ctrl+E: Export
               </span>
               {onToggleSidebar && (
                 <button

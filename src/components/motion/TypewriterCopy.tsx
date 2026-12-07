@@ -11,8 +11,8 @@ export interface TypewriterCopyProps {
 
 /**
  * Right-aligned real DOM body paragraph with a 35 ms/char typewriter reveal
- * and blinking caret. Reserves full layout box via a stacked grid ghost copy
- * for zero CLS and respects `prefers-reduced-motion`.
+ * and blinking caret. Keeps exactly ONE text copy in the DOM while reserving
+ * wrapped height via CSS `::before` `attr(data-reserve)` for zero CLS.
  */
 export function TypewriterCopy({
   text,
@@ -60,21 +60,13 @@ export function TypewriterCopy({
   const displayed = text.slice(0, visibleCount);
 
   return (
-    <div className={`grid ${className}`}>
-      {/* Ghost copy reserves exact multi-line height so typing triggers zero CLS */}
-      <p
-        aria-hidden="true"
-        className="invisible col-start-1 row-start-1 select-none"
-      >
-        {text}
-        <span className="ascii-caret" />
-      </p>
-      <p className="col-start-1 row-start-1">
-        <span className="sr-only">{text}</span>
-        <span aria-hidden="true">
-          {displayed}
-          <span className="ascii-caret" />
-        </span>
+    <div
+      data-reserve={text}
+      className={`grid before:invisible before:col-start-1 before:row-start-1 before:pointer-events-none before:select-none before:content-[attr(data-reserve)] ${className}`}
+    >
+      <p aria-live="off" className="col-start-1 row-start-1">
+        {displayed}
+        <span aria-hidden="true" className="ascii-caret" />
       </p>
     </div>
   );

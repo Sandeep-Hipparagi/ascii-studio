@@ -154,7 +154,11 @@ export default function StylesGalleryPage() {
     <div className="flex min-h-screen flex-col bg-[var(--bg-void)] text-[var(--text-primary)]">
       <HeaderBar activeRoute="styles" />
 
-      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col border-x border-[var(--border-subtle)]">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto flex w-full max-w-7xl flex-1 flex-col border-x border-[var(--border-subtle)] focus:outline-none"
+      >
         {/* Editorial Hero Header */}
         <section className="px-4 py-8 sm:px-8 sm:py-10">
           <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
@@ -320,7 +324,10 @@ export default function StylesGalleryPage() {
         </section>
 
         {/* Responsive 1-4 Column Showcase Grid */}
-        <section className="flex-1 px-4 py-8 sm:px-8">
+        <section aria-labelledby="styles-grid-heading" className="flex-1 px-4 py-8 sm:px-8">
+          <h2 id="styles-grid-heading" className="sr-only">
+            Registered Styles Directory
+          </h2>
           {filteredStyles.length > 0 ? (
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {filteredStyles.map((plugin) => (

@@ -4,9 +4,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
   COLOR_PALETTE_PRESETS,
+  formatStyleShortcutHint,
   getDefaultParams,
   getStyleById,
   listStylesByMode,
+  resolveQuickStyleId,
   styleRegistry,
 } from '../../registry';
 import { AsciiEngine } from '../core/AsciiEngine';
@@ -663,5 +665,19 @@ describe('PosterGlyphStyle 5-Band Posterisation, Hysteresis & Reveal', () => {
       stateMap,
     });
     expect(hovered.glyphs?.[0]).toBe('K');
+  });
+});
+
+describe('Keyboard Shortcut Resolution for 10+ Styles', () => {
+  it('maps keys 1..9 to styles 0..8, key 0 to the 10th style, and derives hint from registry count', () => {
+    const allIds = styleRegistry.listAllStyles().map((s) => s.id);
+    expect(allIds).toHaveLength(10);
+    expect(resolveQuickStyleId('1', allIds)).toBe(allIds[0]);
+    expect(resolveQuickStyleId('5', allIds)).toBe('poster-glyph');
+    expect(resolveQuickStyleId('9', allIds)).toBe(allIds[8]);
+    expect(resolveQuickStyleId('0', allIds)).toBe(allIds[9]);
+    expect(resolveQuickStyleId('a', allIds)).toBeUndefined();
+    expect(formatStyleShortcutHint(allIds.length)).toBe('1–9, 0');
+    expect(formatStyleShortcutHint(9)).toBe('1–9');
   });
 });
