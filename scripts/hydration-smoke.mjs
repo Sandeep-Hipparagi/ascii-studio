@@ -29,6 +29,8 @@ const MIME_TYPES = {
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
 };
@@ -248,7 +250,7 @@ async function runBrowserChecks(browserBin, baseUrl) {
       `,
     });
 
-    for (const route of ['/', '/?style=sobel-edge', '/styles']) {
+    for (const route of ['/', '/?style=sobel-edge', '/?style=poster-glyph', '/styles']) {
       consoleErrors.length = 0;
       pageExceptions.length = 0;
 
@@ -420,6 +422,15 @@ async function run() {
       '/samples/hasta-mudra-sketch.jpg',
       '/samples/golden-mandala-bloom.mp4',
       '/samples/golden-kaleidoscope-loom.mp4',
+      '/motion/eye.mp4',
+      '/motion/eye.webm',
+      '/motion/eye.webp',
+      '/motion/eye-alt.mp4',
+      '/motion/eye-alt.webm',
+      '/motion/eye-alt.webp',
+      '/motion/flower-bloom.mp4',
+      '/motion/flower-bloom.webm',
+      '/motion/flower-bloom.webp',
     ];
 
     for (const route of requiredRoutes) {

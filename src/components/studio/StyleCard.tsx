@@ -92,13 +92,17 @@ export function StyleCard({ plugin }: StyleCardProps) {
             active ? 'opacity-100' : 'opacity-70'
           }`}
         >
-          {plugin.mode === 'realtime'
+          {plugin.id === 'poster-glyph'
             ? active
-              ? 'Source / ASCII'
-              : 'Hover: Peek'
-            : active
-              ? 'Live Shader'
-              : 'Hover: Animate'}
+              ? 'Animating'
+              : 'Hover: Animate'
+            : plugin.mode === 'realtime'
+              ? active
+                ? 'Live Motion'
+                : 'Hover: Animate'
+              : active
+                ? 'Live Shader'
+                : 'Hover: Animate'}
         </div>
       </div>
 

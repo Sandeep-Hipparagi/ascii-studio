@@ -40,7 +40,7 @@ const SAMPLE_MENU_SECTIONS: readonly {
   readonly heading: string;
 }[] = [
   { category: 'image', heading: 'Curated Images' },
-  { category: 'video', heading: 'Motion Loops (15s)' },
+  { category: 'video', heading: 'Motion Loops' },
   { category: 'procedural', heading: 'Procedural Generators' },
 ] as const;
 

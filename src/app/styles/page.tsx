@@ -2,12 +2,53 @@
 
 import React, { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import Link from 'next/link';
-import { ArrowRight, Search, X } from 'lucide-react';
+import { ArrowRight, RotateCcw, Search, X } from 'lucide-react';
 
+import { AsciiMotion } from '../../components/motion/AsciiMotion';
 import { HeaderBar } from '../../components/studio/HeaderBar';
 import { StyleCard } from '../../components/studio/StyleCard';
 import { styleRegistry } from '../../registry';
 import type { StylePlugin } from '../../registry/types';
+
+interface ShowcaseClipDef {
+  readonly id: string;
+  readonly title: string;
+  readonly src: string;
+  readonly poster: string;
+  readonly cellSize: number;
+  readonly bands: number;
+  readonly ramp: string;
+}
+
+const MOTION_SHOWCASE_CLIPS: readonly ShowcaseClipDef[] = [
+  {
+    id: 'eye',
+    title: 'FIG.01 · EYE STUDY',
+    src: '/motion/eye.mp4',
+    poster: '/motion/eye.webp',
+    cellSize: 11.25,
+    bands: 5,
+    ramp: '.K|▫■',
+  },
+  {
+    id: 'eye-alt',
+    title: 'FIG.02 · EYE MATRIX 3×3',
+    src: '/motion/eye-alt.mp4',
+    poster: '/motion/eye-alt.webp',
+    cellSize: 11.25,
+    bands: 5,
+    ramp: '.K|▫■',
+  },
+  {
+    id: 'flower-bloom',
+    title: 'FIG.03 · FLOWER BLOOM',
+    src: '/motion/flower-bloom.mp4',
+    poster: '/motion/flower-bloom.webp',
+    cellSize: 10,
+    bands: 5,
+    ramp: '.K|▫■',
+  },
+] as const;
 
 type GalleryCategoryId =
   | 'all'
@@ -55,7 +96,15 @@ export default function StylesGalleryPage() {
   const allStyles = useMemo(() => styleRegistry.listAllStyles(), []);
   const [selectedCategory, setSelectedCategory] = useState<GalleryCategoryId>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [replayCounts, setReplayCounts] = useState<Record<string, number>>({});
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const triggerClipReplay = (clipId: string) => {
+    setReplayCounts((prev) => ({
+      ...prev,
+      [clipId]: (prev[clipId] ?? 0) + 1,
+    }));
+  };
 
   const countsByCategory = useMemo(() => {
     const counts: Record<GalleryCategoryId, number> = {
@@ -127,6 +176,78 @@ export default function StylesGalleryPage() {
                 {allStyles.length} Styles Loaded
               </span>
             </div>
+          </div>
+        </section>
+
+        {/* Full-Width Motion Showcase Band (Poster Glyph · 3 Clips) */}
+        <section
+          aria-labelledby="motion-showcase-heading"
+          className="border-t border-[var(--border-subtle)] bg-black px-4 py-8 sm:px-8"
+        >
+          <div className="mb-5 flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+            <div>
+              <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-zinc-400">
+                /Motion Showcase · Poster Glyph
+              </p>
+              <h2
+                id="motion-showcase-heading"
+                className="mt-1 font-display text-lg font-bold uppercase tracking-[0.06em] text-white sm:text-xl"
+              >
+                5-Band Square-Cell Studies
+              </h2>
+            </div>
+            <p className="font-mono text-[11px] text-zinc-400">
+              Hover any frame to replay the 1.2s wipe-up reveal
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
+            {MOTION_SHOWCASE_CLIPS.map((clip) => (
+              <figure
+                key={clip.id}
+                className="group flex flex-col border border-[#222] bg-black p-2"
+              >
+                <div className="relative border border-[#222] bg-black">
+                  <span aria-hidden="true" className="pointer-events-none absolute -top-px -left-px z-10 h-2 w-2 border-t border-l border-zinc-500" />
+                  <span aria-hidden="true" className="pointer-events-none absolute -top-px -right-px z-10 h-2 w-2 border-t border-r border-zinc-500" />
+                  <span aria-hidden="true" className="pointer-events-none absolute -bottom-px -left-px z-10 h-2 w-2 border-b border-l border-zinc-500" />
+                  <span aria-hidden="true" className="pointer-events-none absolute -bottom-px -right-px z-10 h-2 w-2 border-b border-r border-zinc-500" />
+                  <AsciiMotion
+                    src={clip.src}
+                    poster={clip.poster}
+                    style="poster-glyph"
+                    params={{
+                      cellSize: clip.cellSize,
+                      bands: clip.bands,
+                      ramp: clip.ramp,
+                      reveal: 'wipe-up',
+                      revealDuration: 1.2,
+                    }}
+                    aspectRatio="4 / 5"
+                    replayOnHover={true}
+                    replayKey={replayCounts[clip.id] ?? 0}
+                    ariaLabel={`${clip.title} rendered in Poster Glyph style`}
+                  />
+                </div>
+                <figcaption className="mt-2.5 flex items-center justify-between gap-2 px-0.5 font-mono text-[11px] text-zinc-300">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="truncate font-semibold text-zinc-200">{clip.title}</div>
+                    <div className="truncate text-zinc-400 tabular-nums">
+                      cellSize:{clip.cellSize}px · bands:{clip.bands} · ramp:{clip.ramp}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => triggerClipReplay(clip.id)}
+                    aria-label={`Replay reveal for ${clip.title}`}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-zinc-700 bg-zinc-950 px-2 text-[10px] font-medium text-zinc-200 transition hover:border-zinc-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Replay</span>
+                  </button>
+                </figcaption>
+              </figure>
+            ))}
           </div>
         </section>
 

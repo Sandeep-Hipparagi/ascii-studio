@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 @theme inline {
+  --font-display: var(--font-display-ui), var(--font-sans-ui), system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --font-sans: var(--font-sans-ui), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
@@ -54,4 +55,28 @@ body {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+@keyframes ascii-caret-blink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+.ascii-caret {
+  display: inline-block;
+  width: 0.14em;
+  height: 1.05em;
+  margin-left: 0.15em;
+  vertical-align: -0.14em;
+  background-color: currentColor;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ascii-caret {
+    animation: ascii-caret-blink 1s step-end infinite;
+  }
 }

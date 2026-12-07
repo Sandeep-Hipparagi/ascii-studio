@@ -489,7 +489,7 @@ describe('Curated Sample Assets & Real-Time Style Mappings', () => {
     const procedural = CURATED_SAMPLE_ASSETS.filter((a) => a.category === 'procedural');
 
     expect(images).toHaveLength(6);
-    expect(videos).toHaveLength(2);
+    expect(videos).toHaveLength(5);
     expect(procedural).toHaveLength(3);
 
     for (const asset of CURATED_SAMPLE_ASSETS) {
@@ -501,7 +501,7 @@ describe('Curated Sample Assets & Real-Time Style Mappings', () => {
       expect(getCuratedSampleById(asset.id)).toEqual(asset);
 
       if (asset.category === 'image' || asset.category === 'video') {
-        expect(asset.src).toMatch(/^\/samples\/[a-z0-9-]+\.(jpg|mp4)$/);
+        expect(asset.src).toMatch(/^\/(samples|motion)\/[a-z0-9-]+\.(jpg|mp4)$/);
         const diskPath = path.resolve(process.cwd(), 'public', asset.src.replace(/^\//, ''));
         expect(existsSync(diskPath)).toBe(true);
       } else {

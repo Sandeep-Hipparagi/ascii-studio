@@ -1,7 +1,14 @@
 import type { Metadata } from 'next';
-import { Geist, Geist_Mono, JetBrains_Mono } from 'next/font/google';
+import { Chakra_Petch, Geist, Geist_Mono, JetBrains_Mono } from 'next/font/google';
 import type { ReactNode } from 'react';
 import './globals.css';
+
+const chakraPetch = Chakra_Petch({
+  subsets: ['latin'],
+  weight: ['600', '700'],
+  variable: '--font-display-ui',
+  display: 'swap',
+});
 
 const geistSans = Geist({
   subsets: ['latin'],
@@ -37,10 +44,10 @@ export default function RootLayout({ children }: { readonly children: ReactNode 
   return (
     <html
       lang="en"
-      className={`dark ${geistSans.variable} ${geistMono.variable} ${jetbrainsMono.variable}`}
+      className={`dark ${chakraPetch.variable} ${geistSans.variable} ${geistMono.variable} ${jetbrainsMono.variable}`}
     >
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${jetbrainsMono.variable} min-h-screen overflow-x-hidden bg-[var(--bg-void)] font-sans text-[var(--text-primary)] antialiased`}
+        className={`${chakraPetch.variable} ${geistSans.variable} ${geistMono.variable} ${jetbrainsMono.variable} min-h-screen overflow-x-hidden bg-[var(--bg-void)] font-sans text-[var(--text-primary)] antialiased`}
       >
         {children}
       </body>

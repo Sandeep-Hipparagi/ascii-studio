@@ -5,21 +5,26 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AsciiEngine } from '../../engine/core/AsciiEngine';
 import {
   createProceduralSampleCanvas,
-  loadStyleSampleImage,
+  loadSampleImageByUrl,
 } from '../../engine/realtime/samplePresets';
 import { getStyleById } from '../../registry';
 import type { StylePlugin } from '../../registry/types';
+import { AsciiMotion } from '../motion/AsciiMotion';
 
 const PREVIEW_W = 480;
 const PREVIEW_H = 300;
 const PREVIEW_FONT_SIZE = 10;
+const SHARED_CLIP_MP4 = '/motion/eye.mp4';
+const SHARED_CLIP_POSTER = '/motion/eye.webp';
+const MAX_LIVE_CARD_CANVASES = 2;
 
-// --- Shared Module-Level Singleton Offscreen Renderer Pool (1 WebGL2 Context Max) ---
+// --- Shared Module-Level Singleton Offscreen Renderer Pool (1 WebGL2 Context Max for Static Frames) ---
 
 interface SharedPreviewHost {
   engine: AsciiEngine;
   offscreenCanvas: HTMLCanvasElement;
-  sampleCanvas: HTMLCanvasElement;
+  fallbackCanvas: HTMLCanvasElement;
+  eyePosterImage: HTMLImageElement | null;
   loadedPluginId: string | null;
   loadedMediaSource: HTMLImageElement | HTMLCanvasElement | null;
   fontsReady: Promise<boolean>;
@@ -27,7 +32,6 @@ interface SharedPreviewHost {
 
 let previewHost: SharedPreviewHost | null = null;
 let previewDisposeTimer: ReturnType<typeof setTimeout> | null = null;
-let activeAnimatorCanvas: HTMLCanvasElement | null = null;
 
 function cancelPreviewDisposeTimer(): void {
   if (previewDisposeTimer !== null) {
@@ -43,7 +47,6 @@ function schedulePreviewDisposeIfIdle(): void {
     if (observedElements.size === 0 && previewHost) {
       previewHost.engine.dispose();
       previewHost = null;
-      activeAnimatorCanvas = null;
     }
   }, 500);
 }
@@ -57,32 +60,32 @@ function getSharedPreviewHost(): SharedPreviewHost | null {
   offscreenCanvas.width = PREVIEW_W;
   offscreenCanvas.height = PREVIEW_H;
 
-  const sampleCanvas = createProceduralSampleCanvas('calibration', PREVIEW_W, PREVIEW_H);
+  const fallbackCanvas = createProceduralSampleCanvas('calibration', PREVIEW_W, PREVIEW_H);
   const engine = new AsciiEngine(offscreenCanvas, {
     fontSizeCssPx: PREVIEW_FONT_SIZE,
     dpr: 1,
   });
   engine.resize(PREVIEW_W, PREVIEW_H, 1);
-  engine.setMediaInput(sampleCanvas);
+  engine.setMediaInput(fallbackCanvas);
   engine.setPlaying(false);
 
   const fontsReady = engine.refreshFonts().catch(() => false);
   previewHost = {
     engine,
     offscreenCanvas,
-    sampleCanvas,
+    fallbackCanvas,
+    eyePosterImage: null,
     loadedPluginId: null,
-    loadedMediaSource: sampleCanvas,
+    loadedMediaSource: fallbackCanvas,
     fontsReady,
   };
   return previewHost;
 }
 
-function renderPluginToCanvas(
+function renderStaticPluginToCanvas(
   plugin: StylePlugin,
   target: HTMLCanvasElement,
   elapsedSec: number,
-  dtSec = 1 / 30,
   mediaInput?: HTMLImageElement | HTMLCanvasElement | null
 ): boolean {
   const host = getSharedPreviewHost();
@@ -93,7 +96,10 @@ function renderPluginToCanvas(
     target.height = PREVIEW_H;
   }
 
-  const desiredMedia = plugin.mode === 'realtime' ? (mediaInput ?? host.sampleCanvas) : null;
+  const desiredMedia =
+    plugin.mode === 'realtime'
+      ? (mediaInput ?? host.eyePosterImage ?? host.fallbackCanvas)
+      : null;
   if (plugin.mode === 'realtime' && desiredMedia && host.loadedMediaSource !== desiredMedia) {
     host.engine.setMediaInput(desiredMedia);
     host.loadedMediaSource = desiredMedia;
@@ -104,7 +110,7 @@ function renderPluginToCanvas(
     host.loadedPluginId = plugin.id;
   }
 
-  const ok = host.engine.renderPreviewFrame(elapsedSec, dtSec);
+  const ok = host.engine.renderPreviewFrame(elapsedSec, 1 / 30);
   if (!ok) return false;
 
   const ctx = target.getContext('2d');
@@ -114,14 +120,13 @@ function renderPluginToCanvas(
   return true;
 }
 
-// --- Serialized Static Thumbnail Queue (Prevents Worker/Main-Thread Spikes) ---
+// --- Serialized Static Thumbnail Queue ---
 
 interface StaticRenderTask {
   readonly plugin: StylePlugin;
   readonly canvas: HTMLCanvasElement;
   readonly elapsedSec: number;
   readonly mediaInput?: HTMLImageElement | HTMLCanvasElement | null;
-  readonly onDone?: () => void;
 }
 
 const staticQueue: StaticRenderTask[] = [];
@@ -138,22 +143,20 @@ function scheduleStaticQueueFlush(): void {
     while (staticQueue.length > 0 && processed < batchSize) {
       const task = staticQueue.shift();
       if (!task) break;
-      renderPluginToCanvas(task.plugin, task.canvas, task.elapsedSec, 1 / 30, task.mediaInput);
-      task.onDone?.();
+      renderStaticPluginToCanvas(task.plugin, task.canvas, task.elapsedSec, task.mediaInput);
       processed += 1;
     }
 
     if (staticQueue.length > 0) {
       scheduleStaticQueueFlush();
     } else if (previewHost?.loadedPluginId === 'reaction-diffusion') {
-      // Switch shared host off worker-grid so idle Web Workers terminate promptly.
       const classic = getStyleById('classic-density');
       if (classic) {
-        previewHost.engine.setMediaInput(previewHost.sampleCanvas);
+        previewHost.engine.setMediaInput(previewHost.eyePosterImage ?? previewHost.fallbackCanvas);
         previewHost.engine.setStylePlugin(classic);
         previewHost.engine.setPlaying(false);
         previewHost.loadedPluginId = classic.id;
-        previewHost.loadedMediaSource = previewHost.sampleCanvas;
+        previewHost.loadedMediaSource = previewHost.eyePosterImage ?? previewHost.fallbackCanvas;
       }
     }
   });
@@ -208,6 +211,98 @@ function observeVisibility(el: Element, cb: VisibilityCallback): () => void {
   };
 }
 
+// --- Live Card Canvas Budget Coordinator (Max 2 Live <AsciiMotion> Canvases at Once) ---
+
+interface CardSlotEntry {
+  readonly id: string;
+  isVisible: boolean;
+  isHovered: boolean;
+  lastTouched: number;
+}
+
+const cardSlotEntries = new Map<string, CardSlotEntry>();
+const liveSlotOrder: string[] = [];
+const slotListeners = new Set<() => void>();
+let slotTouchCounter = 0;
+
+function recomputeLiveSlots(): void {
+  // Remove invisible cards from live slots
+  for (let i = liveSlotOrder.length - 1; i >= 0; i -= 1) {
+    const id = liveSlotOrder[i]!;
+    const entry = cardSlotEntries.get(id);
+    if (!entry || !entry.isVisible) {
+      liveSlotOrder.splice(i, 1);
+    }
+  }
+
+  // Ensure hovered & visible cards hold live slots (evicting non-hovered oldest if full)
+  const hoveredVisible = Array.from(cardSlotEntries.values())
+    .filter((e) => e.isVisible && e.isHovered)
+    .sort((a, b) => b.lastTouched - a.lastTouched);
+
+  for (const entry of hoveredVisible) {
+    if (liveSlotOrder.includes(entry.id)) continue;
+    if (liveSlotOrder.length >= MAX_LIVE_CARD_CANVASES) {
+      // Evict the oldest non-hovered slot first, else oldest slot
+      const nonHoveredIdx = liveSlotOrder.findIndex((id) => !cardSlotEntries.get(id)?.isHovered);
+      liveSlotOrder.splice(nonHoveredIdx >= 0 ? nonHoveredIdx : 0, 1);
+    }
+    liveSlotOrder.push(entry.id);
+  }
+
+  // Fill remaining capacity (up to 2) with visible cards in view
+  if (liveSlotOrder.length < MAX_LIVE_CARD_CANVASES) {
+    const visibleCandidates = Array.from(cardSlotEntries.values())
+      .filter((e) => e.isVisible && !liveSlotOrder.includes(e.id))
+      .sort((a, b) => a.lastTouched - b.lastTouched);
+    for (const candidate of visibleCandidates) {
+      if (liveSlotOrder.length >= MAX_LIVE_CARD_CANVASES) break;
+      liveSlotOrder.push(candidate.id);
+    }
+  }
+
+  for (const listener of slotListeners) {
+    listener();
+  }
+}
+
+function useLiveMotionSlot(cardId: string, isVisible: boolean, isHovered: boolean, reducedMotion: boolean): boolean {
+  const [isLive, setIsLive] = useState(false);
+
+  useEffect(() => {
+    const sync = () => {
+      setIsLive(!reducedMotion && liveSlotOrder.includes(cardId));
+    };
+    slotListeners.add(sync);
+
+    if (reducedMotion) {
+      cardSlotEntries.delete(cardId);
+      recomputeLiveSlots();
+      return () => {
+        slotListeners.delete(sync);
+      };
+    }
+
+    const prev = cardSlotEntries.get(cardId);
+    slotTouchCounter += 1;
+    cardSlotEntries.set(cardId, {
+      id: cardId,
+      isVisible,
+      isHovered,
+      lastTouched: isHovered || !prev ? slotTouchCounter : prev.lastTouched,
+    });
+    recomputeLiveSlots();
+
+    return () => {
+      slotListeners.delete(sync);
+      cardSlotEntries.delete(cardId);
+      recomputeLiveSlots();
+    };
+  }, [cardId, isHovered, isVisible, reducedMotion]);
+
+  return isLive;
+}
+
 // --- Component ---
 
 export interface StylePreviewCanvasProps {
@@ -217,15 +312,13 @@ export interface StylePreviewCanvasProps {
 
 export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const asciiCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isVisible, setIsVisible] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    // Media-query initial read is external-system sync, not derivable state.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setReducedMotion(mq.matches);
     const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
@@ -239,68 +332,40 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
     return observeVisibility(el, setIsVisible);
   }, []);
 
-  // Draw crisp static source thumbnail & Real-Time sample image for hover wipe comparison
-  useEffect(() => {
-    if (plugin.mode !== 'realtime') return;
-    const dest = sourceCanvasRef.current;
-    const host = getSharedPreviewHost();
-    if (!dest || !host) return;
-    if (dest.width !== PREVIEW_W || dest.height !== PREVIEW_H) {
-      dest.width = PREVIEW_W;
-      dest.height = PREVIEW_H;
-    }
+  const isLiveSlot = useLiveMotionSlot(plugin.id, isVisible, active, reducedMotion);
 
-    const drawContainSource = (source: HTMLImageElement | HTMLCanvasElement) => {
-      const ctx = dest.getContext('2d');
-      if (!ctx) return;
-      ctx.fillStyle = '#050507';
-      ctx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
-      const srcW = source instanceof HTMLImageElement ? source.naturalWidth : source.width;
-      const srcH = source instanceof HTMLImageElement ? source.naturalHeight : source.height;
-      if (srcW <= 0 || srcH <= 0) return;
-      const scale = Math.min(PREVIEW_W / srcW, PREVIEW_H / srcH);
-      const drawnW = srcW * scale;
-      const drawnH = srcH * scale;
-      ctx.drawImage(source, (PREVIEW_W - drawnW) * 0.5, (PREVIEW_H - drawnH) * 0.5, drawnW, drawnH);
-    };
-
-    drawContainSource(host.sampleCanvas);
-
-    let cancelled = false;
-    void loadStyleSampleImage(plugin.id).then((img) => {
-      if (!cancelled && img) {
-        drawContainSource(img);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [plugin.id, plugin.mode]);
-
-  // Render crisp static frame when card becomes visible (or after web fonts / sample JPG resolve)
+  // Render crisp static ASCII snapshot of the style on the eye clip poster when visible
   useEffect(() => {
     if (!isVisible) return;
-    const canvas = asciiCanvasRef.current;
+    const canvas = staticCanvasRef.current;
     const host = getSharedPreviewHost();
     if (!canvas || !host) return;
 
     let cancelled = false;
-    let activeMedia: HTMLImageElement | HTMLCanvasElement = host.sampleCanvas;
-    enqueueStaticPreview({ plugin, canvas, elapsedSec: 1.6, mediaInput: activeMedia });
+    enqueueStaticPreview({
+      plugin,
+      canvas,
+      elapsedSec: 1.8,
+      mediaInput: host.eyePosterImage ?? host.fallbackCanvas,
+    });
 
-    if (plugin.mode === 'realtime') {
-      void loadStyleSampleImage(plugin.id).then((img) => {
+    if (plugin.mode === 'realtime' && !host.eyePosterImage) {
+      void loadSampleImageByUrl(SHARED_CLIP_POSTER).then((img) => {
         if (!cancelled && img) {
-          activeMedia = img;
-          enqueueStaticPreview({ plugin, canvas, elapsedSec: 1.6, mediaInput: img });
+          host.eyePosterImage = img;
+          enqueueStaticPreview({ plugin, canvas, elapsedSec: 1.8, mediaInput: img });
         }
       });
     }
 
     void host.fontsReady.then((rebuilt) => {
       if (!cancelled && rebuilt) {
-        enqueueStaticPreview({ plugin, canvas, elapsedSec: 1.6, mediaInput: activeMedia });
+        enqueueStaticPreview({
+          plugin,
+          canvas,
+          elapsedSec: 1.8,
+          mediaInput: host.eyePosterImage ?? host.fallbackCanvas,
+        });
       }
     });
 
@@ -309,92 +374,33 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
     };
   }, [isVisible, plugin]);
 
-  // Animate Generative / Worker styles at 30 FPS ONLY while visible + hovered/focused
-  useEffect(() => {
-    if (!isVisible || !active || reducedMotion || plugin.mode !== 'generative') {
-      return;
-    }
-
-    const canvas = asciiCanvasRef.current;
-    if (!canvas) return;
-
-    activeAnimatorCanvas = canvas;
-    let rafId = 0;
-    let lastTimeMs = performance.now();
-    let elapsedSec = 1.6;
-
-    const tick = (nowMs: number): void => {
-      if (activeAnimatorCanvas !== canvas) {
-        rafId = 0;
-        return;
-      }
-      const dtMs = nowMs - lastTimeMs;
-      if (dtMs >= 32) {
-        const dtSec = Math.min(0.08, dtMs / 1000);
-        lastTimeMs = nowMs;
-        elapsedSec += dtSec;
-        renderPluginToCanvas(plugin, canvas, elapsedSec, dtSec);
-      }
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(rafId);
-      if (activeAnimatorCanvas === canvas) {
-        activeAnimatorCanvas = null;
-      }
-      if (plugin.executionMode === 'worker-grid' && previewHost) {
-        const classic = getStyleById('classic-density');
-        if (classic) {
-          previewHost.engine.setMediaInput(previewHost.sampleCanvas);
-          previewHost.engine.setStylePlugin(classic);
-          previewHost.engine.setPlaying(false);
-          previewHost.loadedPluginId = classic.id;
-          previewHost.loadedMediaSource = previewHost.sampleCanvas;
-        }
-      }
-    };
-  }, [active, isVisible, plugin, reducedMotion]);
-
-  const showSourceWipe = plugin.mode === 'realtime' && active && !reducedMotion;
-
   return (
     <div
       ref={hostRef}
-      className="relative aspect-[16/10] w-full overflow-hidden border-b border-[var(--border-subtle)] bg-[var(--bg-void)]"
+      className="relative aspect-[16/10] w-full overflow-hidden border-b border-[var(--border-subtle)] bg-black"
     >
-      {/* Underlying un-stylized source frame revealed smoothly on hover for Real-Time filters */}
-      {plugin.mode === 'realtime' && (
-        <canvas
-          ref={sourceCanvasRef}
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-        />
-      )}
+      {/* Lightweight 2D static ASCII thumbnail (rendered via shared 1-context pool) */}
+      <canvas
+        ref={staticCanvasRef}
+        aria-hidden="true"
+        className="h-full w-full object-cover"
+      />
 
-      {/* Primary rendered ASCII output thumbnail */}
-      <div
-        className="pointer-events-none absolute inset-0 transition-[clip-path] duration-300 ease-out"
-        style={{
-          clipPath: showSourceWipe ? 'inset(0 0 0 46%)' : 'inset(0 0 0 0%)',
-        }}
-      >
-        <canvas
-          ref={asciiCanvasRef}
-          aria-hidden="true"
-          className="h-full w-full object-cover"
-        />
-      </div>
-
-      {/* Crisp center divider line on Real-Time hover wipe */}
-      {plugin.mode === 'realtime' && (
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-y-0 left-[46%] w-px bg-emerald-400/80 shadow-[0_0_8px_rgba(16,185,129,0.6)] transition-opacity duration-200 ${
-            showSourceWipe ? 'opacity-100' : 'opacity-0'
-          }`}
-        />
+      {/* Lazy-mounted live <AsciiMotion> preview (strictly max 2 live canvases at once) */}
+      {isLiveSlot && (
+        <div className="pointer-events-none absolute inset-0">
+          <AsciiMotion
+            src={SHARED_CLIP_MP4}
+            poster={SHARED_CLIP_POSTER}
+            style={plugin.id}
+            params={plugin.id === 'poster-glyph' ? { cellSize: 9.5 } : undefined}
+            aspectRatio="16 / 10"
+            animate={true}
+            replayOnHover={false}
+            ariaLabel={`${plugin.name} live motion preview`}
+            className="h-full w-full"
+          />
+        </div>
       )}
     </div>
   );
