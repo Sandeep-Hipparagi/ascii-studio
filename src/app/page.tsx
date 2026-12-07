@@ -232,7 +232,7 @@ export default function AsciiStudioPage() {
           </div>
 
           {/* Right Column (4:5 Poster-Glyph Eye Frame): motion first on mobile */}
-          <figure className="order-1 mx-auto w-full max-w-[440px] md:order-2 md:col-span-6 lg:col-span-6">
+          <figure className="order-1 mx-auto w-full max-w-[530px] md:order-2 md:col-span-6 lg:col-span-6">
             <div className="relative border border-[#222] bg-black p-2">
               <span aria-hidden="true" className="pointer-events-none absolute -top-px -left-px z-10 h-2.5 w-2.5 border-t border-l border-zinc-400" />
               <span aria-hidden="true" className="pointer-events-none absolute -top-px -right-px z-10 h-2.5 w-2.5 border-t border-r border-zinc-400" />
@@ -243,6 +243,7 @@ export default function AsciiStudioPage() {
                 src="/motion/eye.mp4"
                 poster="/motion/eye.webp"
                 style="poster-glyph"
+                params={{ cellSize: 8 }}
                 aspectRatio="4 / 5"
                 priority={true}
                 replayOnHover={true}
@@ -250,9 +251,11 @@ export default function AsciiStudioPage() {
                 ariaLabel="Monochrome eye study rendered in Poster Glyph 5-band ASCII motion"
               />
             </div>
-            <figcaption className="mt-2.5 flex items-center justify-between font-mono text-[11px] uppercase tracking-[0.12em] text-zinc-400 tabular-nums">
-              <span>FIG.01 / POSTER-GLYPH / {heroGrid.cols}×{heroGrid.rows}</span>
-              <span>5 BANDS · EMA 0.35</span>
+            <figcaption className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-[11px] uppercase tracking-[0.12em] text-zinc-400 tabular-nums">
+              <span className="whitespace-nowrap">
+                FIG.01 / POSTER-GLYPH / {heroGrid.cols}×{heroGrid.rows}
+              </span>
+              <span className="whitespace-nowrap">5 BANDS · EMA 0.35</span>
             </figcaption>
           </figure>
         </div>

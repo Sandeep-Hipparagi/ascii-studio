@@ -229,22 +229,22 @@ export default function StylesGalleryPage() {
                     ariaLabel={`${clip.title} rendered in Poster Glyph style`}
                   />
                 </div>
-                <figcaption className="mt-2.5 flex items-center justify-between gap-2 px-0.5 font-mono text-[11px] text-zinc-300">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="truncate font-semibold text-zinc-200">{clip.title}</div>
-                    <div className="truncate text-zinc-400 tabular-nums">
-                      cellSize:{clip.cellSize}px · bands:{clip.bands} · ramp:{clip.ramp}
-                    </div>
+                <figcaption className="mt-2.5 space-y-1 px-0.5 font-mono text-[11px] text-zinc-300">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-semibold text-zinc-200">{clip.title}</span>
+                    <button
+                      type="button"
+                      onClick={() => triggerClipReplay(clip.id)}
+                      aria-label={`Replay reveal for ${clip.title}`}
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-zinc-700 bg-zinc-950 px-2 text-[10px] font-medium text-zinc-200 transition hover:border-zinc-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Replay</span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => triggerClipReplay(clip.id)}
-                    aria-label={`Replay reveal for ${clip.title}`}
-                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-zinc-700 bg-zinc-950 px-2 text-[10px] font-medium text-zinc-200 transition hover:border-zinc-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>Replay</span>
-                  </button>
+                  <div className="break-words text-zinc-400 tabular-nums">
+                    cellSize:{clip.cellSize}px · bands:{clip.bands} · ramp:{clip.ramp}
+                  </div>
                 </figcaption>
               </figure>
             ))}

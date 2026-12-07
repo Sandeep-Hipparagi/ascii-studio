@@ -39,6 +39,8 @@ export interface AsciiMotionProps {
   readonly replayKey?: number;
   /** Optional static ASCII fallback rendered if both WebGL2 and Canvas2D fail. */
   readonly fallbackAscii?: string;
+  /** Omit opaque bg-black so underlying thumbnail stays visible until canvasReady. */
+  readonly transparentBg?: boolean;
   /** Optional callback invoked when responsive grid dimensions change. */
   readonly onGridChange?: (cols: number, rows: number) => void;
 }
@@ -92,6 +94,7 @@ export function AsciiMotion({
   replayOnHover = false,
   replayKey = 0,
   fallbackAscii,
+  transparentBg = false,
   onGridChange,
 }: AsciiMotionProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -446,7 +449,7 @@ export function AsciiMotion({
       onPointerEnter={handlePointerEnter}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
-      className={`relative w-full overflow-hidden bg-black ${className}`}
+      className={`relative w-full overflow-hidden ${transparentBg ? 'bg-transparent' : 'bg-black'} ${className}`}
     >
       {/* Poster image rendered immediately for zero-CLS & instant LCP */}
       {poster && (
@@ -471,7 +474,9 @@ export function AsciiMotion({
           ref={canvasRef}
           role="img"
           aria-label={resolvedLabel}
-          className="block h-full w-full"
+          className={`block h-full w-full transition-opacity duration-150 ${
+            canvasReady ? 'opacity-100' : 'opacity-0'
+          }`}
         />
       )}
 

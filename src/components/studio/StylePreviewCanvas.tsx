@@ -32,6 +32,19 @@ interface SharedPreviewHost {
 
 let previewHost: SharedPreviewHost | null = null;
 let previewDisposeTimer: ReturnType<typeof setTimeout> | null = null;
+let eyePosterPromise: Promise<HTMLImageElement | null> | null = null;
+
+function getEyePosterImage(): Promise<HTMLImageElement | null> {
+  if (!eyePosterPromise) {
+    eyePosterPromise = loadSampleImageByUrl(SHARED_CLIP_POSTER).then((img) => {
+      if (img && previewHost) {
+        previewHost.eyePosterImage = img;
+      }
+      return img;
+    });
+  }
+  return eyePosterPromise;
+}
 
 function cancelPreviewDisposeTimer(): void {
   if (previewDisposeTimer !== null) {
@@ -349,10 +362,9 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
       mediaInput: host.eyePosterImage ?? host.fallbackCanvas,
     });
 
-    if (plugin.mode === 'realtime' && !host.eyePosterImage) {
-      void loadSampleImageByUrl(SHARED_CLIP_POSTER).then((img) => {
+    if (plugin.mode === 'realtime') {
+      void getEyePosterImage().then((img) => {
         if (!cancelled && img) {
-          host.eyePosterImage = img;
           enqueueStaticPreview({ plugin, canvas, elapsedSec: 1.8, mediaInput: img });
         }
       });
@@ -391,11 +403,11 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
         <div className="pointer-events-none absolute inset-0">
           <AsciiMotion
             src={SHARED_CLIP_MP4}
-            poster={SHARED_CLIP_POSTER}
             style={plugin.id}
             params={plugin.id === 'poster-glyph' ? { cellSize: 9.5 } : undefined}
             aspectRatio="16 / 10"
             animate={true}
+            transparentBg={true}
             replayOnHover={false}
             ariaLabel={`${plugin.name} live motion preview`}
             className="h-full w-full"
