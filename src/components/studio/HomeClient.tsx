@@ -1,32 +1,30 @@
 'use client';
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ArrowDown, ArrowRight } from 'lucide-react';
+import { ArrowDown, ArrowRight, Terminal } from 'lucide-react';
 
 import { AsciiMotion } from '../motion/AsciiMotion';
 import { TypewriterCopy } from '../motion/TypewriterCopy';
-import { ExportModal } from './ExportModal';
 import { HeaderBar } from './HeaderBar';
 import { SiteFooter } from './SiteFooter';
-import { StudioViewport } from './StudioViewport';
-import { StyleControlsPanel } from './StyleControlsPanel';
-import { useAsciiEngine } from '../../hooks/useAsciiEngine';
+import type { StudioWorkspaceRequest } from './StudioWorkspaceSection';
 import { getStyleById, resolveQuickStyleId, styleRegistry } from '../../registry';
+
+const LazyStudioWorkspace = dynamic(
+  () => import('./StudioWorkspaceSection').then((m) => m.StudioWorkspaceSection),
+  { ssr: false }
+);
 
 const HERO_PARAGRAPH =
   'ASCII motion transforms images into dynamic grids of text characters, blending retro aesthetics with real-time WebGL2 shaders.';
 
 function StyleQuerySync({
-  onSelectStyle,
-  onDeepLinkScroll,
+  onDeepLinkStyle,
 }: {
-  readonly onSelectStyle: (
-    styleId: string,
-    options?: { readonly fromUrl?: boolean; readonly syncUrl?: boolean }
-  ) => void;
-  readonly onDeepLinkScroll: () => void;
+  readonly onDeepLinkStyle: (styleId: string) => void;
 }) {
   const searchParams = useSearchParams();
   const styleParam = searchParams.get('style');
@@ -35,150 +33,145 @@ function StyleQuerySync({
     if (!styleParam) return;
     const plugin = getStyleById(styleParam);
     if (!plugin) return;
-    onSelectStyle(plugin.id, { fromUrl: true });
-    onDeepLinkScroll();
-  }, [onDeepLinkScroll, onSelectStyle, styleParam]);
+    onDeepLinkStyle(plugin.id);
+  }, [onDeepLinkStyle, styleParam]);
 
   return null;
 }
 
 export function HomeClient() {
-  const {
-    containerRef,
-    canvasRef,
-    snapshot,
-    audioState,
-    setStyle,
-    updateUniform,
-    loadMediaFile,
-    loadSamplePreset,
-    loadCuratedSample,
-    toggleWebcam,
-    toggleAudioMic,
-    loadAudioFile,
-    stopAudio,
-    setFontSize,
-    setRamp,
-    sortRampByVisualDensity,
-    setGrading,
-    setPalette,
-    setPostFx,
-    setFilterMode,
-    togglePlay,
-    resetSimulation,
-    resetStyle,
-    renderCompareSource,
-    exportArtifact,
-    onPointerDown,
-    onPointerMove,
-    onPointerUp,
-  } = useAsciiEngine('classic-density');
-
+  const [studioActivated, setStudioActivated] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [initialStyleId, setInitialStyleId] = useState('classic-density');
+  const [workspaceRequest, setWorkspaceRequest] = useState<StudioWorkspaceRequest | null>(null);
   const [heroGrid, setHeroGrid] = useState<{ cols: number; rows: number }>({
     cols: 64,
     rows: 80,
   });
+
   const studioRef = useRef<HTMLDivElement | null>(null);
+  const requestNonceRef = useRef(0);
+  const quickStyleIds = useMemo(
+    () => styleRegistry.listAllStyles().map((s) => s.id),
+    []
+  );
 
-  const scrollToStudio = useCallback(() => {
-    studioRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const scrollToStudio = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    studioRef.current?.scrollIntoView({ behavior, block: 'start' });
   }, []);
 
-  const handleDeepLinkScroll = useCallback(() => {
-    studioRef.current?.scrollIntoView({ behavior: 'auto', block: 'start' });
-  }, []);
+  const activateAndRequest = useCallback(
+    (styleId?: string, sampleId?: 'eye' | 'eye-alt' | 'flower-bloom') => {
+      if (styleId) {
+        setInitialStyleId(styleId);
+      }
+      requestNonceRef.current += 1;
+      setWorkspaceRequest({
+        nonce: requestNonceRef.current,
+        styleId,
+        sampleId,
+      });
+      setStudioActivated(true);
+    },
+    []
+  );
+
+  const handleDeepLinkStyle = useCallback(
+    (styleId: string) => {
+      activateAndRequest(styleId);
+      scrollToStudio('auto');
+    },
+    [activateAndRequest, scrollToStudio]
+  );
 
   const handleTryPosterGlyph = useCallback(() => {
-    setStyle('poster-glyph');
-    void loadCuratedSample('eye').catch(() => {});
-    scrollToStudio();
-  }, [loadCuratedSample, scrollToStudio, setStyle]);
+    activateAndRequest('poster-glyph', 'eye');
+    scrollToStudio('smooth');
+  }, [activateAndRequest, scrollToStudio]);
+
+  const handleToggleSidebar = useCallback(() => {
+    setStudioActivated(true);
+    setSidebarOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        scrollToStudio('smooth');
+      }
+      return next;
+    });
+  }, [scrollToStudio]);
 
   const handleHeroGridChange = useCallback((cols: number, rows: number) => {
     setHeroGrid((prev) => (prev.cols === cols && prev.rows === rows ? prev : { cols, rows }));
   }, []);
 
   // Open docked inspector by default on desktop/tablet viewports (>= 768px)
-  // while keeping mobile (< 768px) unobstructed on initial load.
   useEffect(() => {
     if (typeof window !== 'undefined' && window.innerWidth >= 768) {
-      // Viewport-dependent init must stay effect-based to avoid SSG hydration mismatch.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setSidebarOpen(true);
     }
+    if (typeof window !== 'undefined' && (window.location.hash === '#studio' || window.location.hash.startsWith('#s='))) {
+      setStudioActivated(true);
+    }
   }, []);
 
-  const quickStyleIds = useMemo(
-    () => styleRegistry.listAllStyles().map((s) => s.id),
-    []
-  );
-
-  // Global Studio Keyboard Shortcuts: Space (play/pause), Cmd/Ctrl+E (export), 1-9/0 (styles), Escape (mobile drawer)
+  // Lazy-load the heavy Studio engine chunk only when scrolled near `#studio`
   useEffect(() => {
+    if (studioActivated) return;
+    const el = studioRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setStudioActivated(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setStudioActivated(true);
+            observer.disconnect();
+            break;
+          }
+        }
+      },
+      { rootMargin: '150px', threshold: 0.01 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [studioActivated]);
+
+  // Pre-activate Studio cleanly if the user presses a 1-9/0 quick-style key while still on Hero
+  useEffect(() => {
+    if (studioActivated) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
-      const isEditingText =
-        tag === 'INPUT' ||
-        tag === 'TEXTAREA' ||
-        tag === 'SELECT' ||
-        Boolean(target?.isContentEditable);
-      const isInteractiveControl = Boolean(
-        target?.closest('button, a, [role="button"], [role="switch"], [role="tab"], [role="slider"], summary')
-      );
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
-        e.preventDefault();
-        setExportOpen((open) => !open);
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
         return;
       }
-
-      if (e.key === 'Escape' && !exportOpen && typeof window !== 'undefined' && window.innerWidth < 768) {
-        setSidebarOpen(false);
-        return;
-      }
-
-      if (isEditingText || exportOpen) return;
-
-      if (e.code === 'Space') {
-        const insideStudio = Boolean(
-          studioRef.current && target && studioRef.current.contains(target)
-        );
-        const scrolledToStudio = typeof window !== 'undefined' && window.scrollY > 160;
-        if (isInteractiveControl || (!insideStudio && !scrolledToStudio)) return;
-        e.preventDefault();
-        togglePlay();
-        return;
-      }
-
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         const styleId = resolveQuickStyleId(e.key, quickStyleIds);
         if (styleId) {
           e.preventDefault();
-          setStyle(styleId);
+          activateAndRequest(styleId);
+          scrollToStudio('smooth');
         }
       }
     };
-
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [exportOpen, quickStyleIds, setStyle, togglePlay]);
+  }, [activateAndRequest, quickStyleIds, scrollToStudio, studioActivated]);
 
   return (
     <div className="flex min-h-screen w-full flex-col bg-[var(--bg-void)] text-[var(--text-primary)]">
       <Suspense fallback={null}>
-        <StyleQuerySync
-          onSelectStyle={setStyle}
-          onDeepLinkScroll={handleDeepLinkScroll}
-        />
+        <StyleQuerySync onDeepLinkStyle={handleDeepLinkStyle} />
       </Suspense>
 
       <HeaderBar
         activeRoute="studio"
         sidebarOpen={sidebarOpen}
-        onToggleSidebar={() => setSidebarOpen((s) => !s)}
+        onToggleSidebar={handleToggleSidebar}
       />
 
       {/* Editorial Motion Hero Section */}
@@ -264,72 +257,39 @@ export function HomeClient() {
         </div>
       </section>
 
-      {/* Responsive Split-Pane Studio Workspace */}
+      {/* Responsive Split-Pane Studio Workspace (lazy-mounted below the fold) */}
       <main
         id="studio"
         ref={studioRef}
         className="relative flex h-[calc(100dvh-3rem)] min-h-[540px] w-full overflow-hidden bg-[var(--bg-panel)]"
       >
-        <section className="relative flex min-w-0 flex-1">
-          <StudioViewport
-            containerRef={containerRef}
-            canvasRef={canvasRef}
-            snapshot={snapshot}
-            audioState={audioState}
-            onTogglePlay={togglePlay}
-            onToggleWebcam={toggleWebcam}
-            onToggleAudioMic={toggleAudioMic}
-            onLoadAudioFile={loadAudioFile}
-            onStopAudio={stopAudio}
-            onLoadFile={loadMediaFile}
-            onLoadSamplePreset={loadSamplePreset}
-            onLoadCuratedSample={loadCuratedSample}
-            onRenderCompareSource={renderCompareSource}
-            onResetSimulation={resetSimulation}
-            onOpenExport={() => setExportOpen(true)}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
+        {studioActivated ? (
+          <LazyStudioWorkspace
+            initialStyleId={initialStyleId}
+            request={workspaceRequest}
+            sidebarOpen={sidebarOpen}
+            onSetSidebarOpen={setSidebarOpen}
           />
-        </section>
-
-        {/* Mobile Inspector Scrim Backdrop */}
-        {sidebarOpen && (
-          <div
-            aria-hidden="true"
-            onClick={() => setSidebarOpen(false)}
-            className="absolute inset-0 z-20 bg-black/60 backdrop-blur-[1px] md:hidden"
-          />
-        )}
-
-        {/* Docked Desktop Inspector / Collapsible Mobile Slide-Over Drawer */}
-        {sidebarOpen && (
-          <div className="absolute inset-y-0 right-0 z-30 w-80 max-w-[88vw] border-l border-[var(--border-subtle)] bg-[var(--bg-panel)] shadow-2xl md:static md:w-[360px] lg:w-[384px] md:shadow-none">
-            <StyleControlsPanel
-              snapshot={snapshot}
-              onSelectStyle={setStyle}
-              onUpdateUniform={updateUniform}
-              onResetStyle={resetStyle}
-              onSetFontSize={setFontSize}
-              onSetFilterMode={setFilterMode}
-              onSetRamp={setRamp}
-              onSortRampByVisualDensity={sortRampByVisualDensity}
-              onSetGrading={setGrading}
-              onSetPalette={setPalette}
-              onSetPostFx={setPostFx}
-            />
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-emerald-400">
+              <Terminal className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <p className="font-mono text-xs uppercase tracking-[0.14em] text-zinc-300">
+              Interactive WebGL2 Studio Ready Below
+            </p>
+            <button
+              type="button"
+              onClick={() => activateAndRequest()}
+              className="inline-flex min-h-10 items-center gap-2 rounded-md border border-zinc-700 bg-zinc-900 px-4 py-2 font-mono text-xs font-medium text-zinc-100 transition hover:border-zinc-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            >
+              Launch Studio Engine
+            </button>
           </div>
         )}
       </main>
 
       <SiteFooter activeRoute="studio" />
-
-      <ExportModal
-        isOpen={exportOpen}
-        onClose={() => setExportOpen(false)}
-        snapshot={snapshot}
-        onExport={exportArtifact}
-      />
     </div>
   );
 }

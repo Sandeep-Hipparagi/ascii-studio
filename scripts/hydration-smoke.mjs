@@ -53,10 +53,14 @@ async function resolveStaticFile(urlPathname) {
   if (normalized.includes('..')) return null;
 
   const rel = normalized === '/' ? 'index.html' : normalized.replace(/^\/+/, '');
+  const rscSegmentMatch = rel.match(/^(.*\/__next\.[^/]+)\.(__PAGE__\.txt)$/);
   const candidates = [
     path.join(OUT_DIR, rel),
     path.join(OUT_DIR, `${rel}.html`),
     path.join(OUT_DIR, rel, 'index.html'),
+    ...(rscSegmentMatch
+      ? [path.join(OUT_DIR, `${rscSegmentMatch[1]}/${rscSegmentMatch[2]}`)]
+      : []),
   ];
 
   for (const candidate of candidates) {
@@ -234,7 +238,7 @@ async function runBrowserChecks(browserBin, baseUrl) {
     pageCdp.on('Log.entryAdded', (params) => {
       const entry = params.entry;
       if (entry?.level === 'error') {
-        consoleErrors.push(`[${entry.source}] ${entry.text}`);
+        consoleErrors.push(`[${entry.source}] ${entry.text}${entry.url ? ` (${entry.url})` : ''}`);
       }
     });
 
@@ -299,14 +303,27 @@ async function runBrowserChecks(browserBin, baseUrl) {
       );
     }
 
-    // Verify Samples popover: switch to curated image & golden mandala MP4 loop cleanly
+    // Verify Samples popover: scroll below-the-fold Studio into view, then switch curated image & golden mandala MP4
     await pageCdp.send('Page.navigate', { url: `${baseUrl}/` });
-    await new Promise((r) => setTimeout(r, 600));
+    await new Promise((r) => setTimeout(r, 350));
+    await pageCdp.send('Runtime.evaluate', {
+      expression: `document.getElementById('studio')?.scrollIntoView({ behavior: 'instant' });`,
+    });
+
+    const sampleWaitDeadline = Date.now() + 8000;
+    while (Date.now() < sampleWaitDeadline) {
+      const btnProbe = await pageCdp.send('Runtime.evaluate', {
+        expression: `Boolean(document.querySelector('button[aria-label*="Samples"], button[aria-label="Choose sample preset"]'))`,
+        returnByValue: true,
+      });
+      if (btnProbe.result?.value) break;
+      await new Promise((r) => setTimeout(r, 150));
+    }
 
     const testSampleSelection = async (labelText, expectPlaying) => {
       const openRes = await pageCdp.send('Runtime.evaluate', {
         expression: `(() => {
-          const btn = document.querySelector('button[aria-label="Choose sample preset"]');
+          const btn = document.querySelector('button[aria-label*="Samples"], button[aria-label="Choose sample preset"]');
           if (!btn) return { ok: false, reason: 'missing Samples button' };
           btn.click();
           return { ok: true };

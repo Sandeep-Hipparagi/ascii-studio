@@ -29,6 +29,7 @@ type Canvas2DContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContex
 const DEFAULT_FONT_FAMILY = "'Geist Mono', 'JetBrains Mono', monospace";
 const DEFAULT_MAX_ATLAS_SIZE = 2048;
 const DEFAULT_PADDING_PX = 2;
+const sortedRampCache = new Map<string, string>();
 
 const BRAILLE_DOT_BITS = [
   0x01, 0x02, 0x04, 0x40, // Left column (rows 0..3)
@@ -416,8 +417,15 @@ export class GlyphAtlas {
   /**
    * Sorts a custom character ramp from lowest visual ink coverage (darkest)
    * to highest visual ink coverage (brightest), deduplicating codepoints.
+   * Results are cached per font metric signature across atlas instances.
    */
   public sortRampByVisualDensity(chars: string): string {
+    const cacheKey = `${this.fontFamily}|${Math.round(this.fontSizeCssPx * 10)}|${this.dpr}|${this.squareCells ? 1 : 0}|${chars}`;
+    const cached = sortedRampCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+
     const unique = Array.from(new Set(Array.from(chars)));
     const measured = unique.map((ch) => ({
       ch,
@@ -430,7 +438,12 @@ export class GlyphAtlas {
       return a.codePoint - b.codePoint;
     });
 
-    return measured.map((entry) => entry.ch).join('');
+    const sorted = measured.map((entry) => entry.ch).join('');
+    if (sortedRampCache.size > 64) {
+      sortedRampCache.clear();
+    }
+    sortedRampCache.set(cacheKey, sorted);
+    return sorted;
   }
 
   /**

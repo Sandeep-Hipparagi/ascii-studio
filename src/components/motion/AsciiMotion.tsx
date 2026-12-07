@@ -1,7 +1,8 @@
 'use client';
 
-import React, {
+import {
   useEffect,
+  useId,
   useRef,
   useState,
   type CSSProperties,
@@ -9,6 +10,12 @@ import React, {
 } from 'react';
 
 import { AsciiEngine } from '../../engine/core/AsciiEngine';
+import {
+  acquireLiveCanvasLease,
+  isDataSaverEnabled,
+  isLowPowerDevice,
+  releaseLiveCanvasLease,
+} from '../../engine/core/runtimeProfile';
 import { getStyleById } from '../../registry';
 import type { UniformValue } from '../../registry/types';
 
@@ -113,19 +120,25 @@ export function AsciiMotion({
     paramsRef.current = params;
   }, [params, paramsKey]);
 
+  const leaseId = useId();
   const [isVisible, setIsVisible] = useState(false);
   const [isTabVisible, setIsTabVisible] = useState(true);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [dataSaver, setDataSaver] = useState(false);
+  const [manualVideoLoad, setManualVideoLoad] = useState(false);
+  const [leaseActive, setLeaseActive] = useState(true);
+  const [isContextLost, setIsContextLost] = useState(false);
   const [canvasReady, setCanvasReady] = useState(false);
   const [renderFailed, setRenderFailed] = useState(false);
   const videoCreatedKeyRef = useRef<string | null>(null);
 
-  // Sync `prefers-reduced-motion`
+  // Sync `prefers-reduced-motion` and Data-Saver connection preference
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setReducedMotion(mq.matches);
+    setDataSaver(isDataSaverEnabled());
     const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
@@ -161,20 +174,45 @@ export function AsciiMotion({
     return () => observer.disconnect();
   }, []);
 
-  // Initialize AsciiEngine, ResizeObserver, and font refresh
+  // Acquire/release site-wide live canvas budget lease while animating video
+  useEffect(() => {
+    const wantsMotion =
+      isVisible && isTabVisible && animate && !reducedMotion && (!dataSaver || manualVideoLoad);
+
+    if (wantsMotion && isVideoSource(src)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setLeaseActive(true);
+      acquireLiveCanvasLease(leaseId, () => {
+        setLeaseActive(false);
+      });
+    } else {
+      releaseLiveCanvasLease(leaseId);
+    }
+    return () => {
+      releaseLiveCanvasLease(leaseId);
+    };
+  }, [animate, dataSaver, isTabVisible, isVisible, leaseId, manualVideoLoad, reducedMotion, src]);
+
+  // Initialize AsciiEngine, ResizeObserver, context-loss listener, and font refresh
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
 
+    const lowPower = isLowPowerDevice();
     let engine: AsciiEngine;
     try {
       const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-      const cellParam =
+      const rawCellParam =
         typeof paramsRef.current?.cellSize === 'number' ? paramsRef.current.cellSize : 11.25;
+      const cellParam = lowPower && rawCellParam < 10 ? 10 : rawCellParam;
+      const smallAtlasStyle = style === 'poster-glyph' || style === 'classic-density';
       engine = new AsciiEngine(canvas, {
         fontSizeCssPx: cellParam,
         dpr,
+        maxAtlasSize: smallAtlasStyle ? 512 : 1024,
+        lowPowerMode: lowPower,
+        targetFps: lowPower ? 30 : 0,
       });
     } catch {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -190,6 +228,11 @@ export function AsciiMotion({
 
     engineRef.current = engine;
     setRenderFailed(false);
+    setIsContextLost(false);
+
+    const unsubscribeEngine = engine.subscribe(() => {
+      setIsContextLost(engine.getSnapshot().isContextLost);
+    });
 
     if (style === 'poster-glyph') {
       engine.setPalette({
@@ -239,6 +282,7 @@ export function AsciiMotion({
 
     return () => {
       cancelled = true;
+      unsubscribeEngine();
       resizeObserver.disconnect();
       engine.dispose();
       engineRef.current = null;
@@ -326,10 +370,19 @@ export function AsciiMotion({
     };
   }, [poster, src, style]);
 
-  // Lazily create & load <video> after idle ONLY once visible & animate=true & !reducedMotion
+  // Lazily create & load <video> after idle ONLY once visible, animated, lease active, & !dataSaver
   useEffect(() => {
     const engine = engineRef.current;
-    if (!engine || !isVisible || !animate || reducedMotion || !isVideoSource(src)) {
+    const allowVideoFetch = !dataSaver || manualVideoLoad;
+    if (
+      !engine ||
+      !isVisible ||
+      !animate ||
+      !leaseActive ||
+      reducedMotion ||
+      !allowVideoFetch ||
+      !isVideoSource(src)
+    ) {
       return;
     }
 
@@ -397,13 +450,14 @@ export function AsciiMotion({
       cancelled = true;
       cancelIdle();
     };
-  }, [animate, isTabVisible, isVisible, poster, reducedMotion, src, style, webmSrc]);
+  }, [animate, dataSaver, isTabVisible, isVisible, leaseActive, manualVideoLoad, poster, reducedMotion, src, style, webmSrc]);
 
   // Pause/resume playback cleanly on visibility & intersection changes
   useEffect(() => {
     const engine = engineRef.current;
     const video = videoRef.current;
-    const shouldRun = animate && isVisible && isTabVisible && !reducedMotion;
+    const shouldRun =
+      animate && isVisible && isTabVisible && leaseActive && !reducedMotion && (!dataSaver || manualVideoLoad);
 
     if (video) {
       if (shouldRun) {
@@ -418,7 +472,7 @@ export function AsciiMotion({
     if (engine) {
       engine.setPlaying(shouldRun);
     }
-  }, [animate, isTabVisible, isVisible, reducedMotion]);
+  }, [animate, dataSaver, isTabVisible, isVisible, leaseActive, manualVideoLoad, reducedMotion]);
 
   const handlePointerEnter = () => {
     if (replayOnHover && !reducedMotion) {
@@ -456,15 +510,15 @@ export function AsciiMotion({
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={poster}
-          alt={renderFailed ? resolvedLabel : ''}
-          aria-hidden={renderFailed ? undefined : true}
+          alt={renderFailed || isContextLost ? resolvedLabel : ''}
+          aria-hidden={renderFailed || isContextLost ? undefined : true}
           width={720}
           height={900}
           loading={priority ? 'eager' : 'lazy'}
           fetchPriority={priority ? 'high' : 'low'}
           decoding="async"
           className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${
-            canvasReady && !renderFailed ? 'opacity-0' : 'opacity-100'
+            canvasReady && !renderFailed && !isContextLost ? 'opacity-0' : 'opacity-100'
           }`}
         />
       )}
@@ -475,9 +529,19 @@ export function AsciiMotion({
           role="img"
           aria-label={resolvedLabel}
           className={`block h-full w-full transition-opacity duration-150 ${
-            canvasReady ? 'opacity-100' : 'opacity-0'
+            canvasReady && !isContextLost ? 'opacity-100' : 'opacity-0'
           }`}
         />
+      )}
+
+      {dataSaver && !manualVideoLoad && isVideoSource(src) && !reducedMotion && (
+        <button
+          type="button"
+          onClick={() => setManualVideoLoad(true)}
+          className="absolute right-2 bottom-2 z-20 inline-flex min-h-7 items-center rounded border border-zinc-600 bg-black/85 px-2.5 py-1 font-mono text-[10px] font-medium text-zinc-100 backdrop-blur transition hover:border-zinc-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+        >
+          Data Saver · Load video
+        </button>
       )}
 
       {renderFailed && !poster && (

@@ -13,6 +13,12 @@ import {
 } from '../../registry';
 import { AsciiEngine } from '../core/AsciiEngine';
 import {
+  acquireLiveCanvasLease,
+  getActiveLiveCanvasCount,
+  getMaxSitewideLiveCanvases,
+  releaseLiveCanvasLease,
+} from '../core/runtimeProfile';
+import {
   CELL_FLAG_INVERT_GLYPH,
   type CellBuffer,
   type GlyphAtlasMetrics,
@@ -679,5 +685,33 @@ describe('Keyboard Shortcut Resolution for 10+ Styles', () => {
     expect(resolveQuickStyleId('a', allIds)).toBeUndefined();
     expect(formatStyleShortcutHint(allIds.length)).toBe('1–9, 0');
     expect(formatStyleShortcutHint(9)).toBe('1–9');
+  });
+});
+
+describe('Site-Wide Live Canvas Lease Pool & Soak Cleanup', () => {
+  it('caps active live canvases via LRU eviction and leaves zero leaks after soak cycles', () => {
+    const cap = getMaxSitewideLiveCanvases();
+    const evicted: string[] = [];
+
+    for (let i = 0; i < cap + 3; i += 1) {
+      const id = `canvas-${i}`;
+      acquireLiveCanvasLease(id, () => evicted.push(id));
+    }
+
+    expect(getActiveLiveCanvasCount()).toBe(cap);
+    expect(evicted).toHaveLength(3);
+    expect(evicted[0]).toBe('canvas-0');
+
+    // Clean up and simulate 200 rapid mount/unmount cycles with zero leak growth
+    for (let cycle = 0; cycle < 200; cycle += 1) {
+      const cid = `soak-${cycle % 5}`;
+      acquireLiveCanvasLease(cid, () => {});
+      releaseLiveCanvasLease(cid);
+    }
+
+    for (let i = 0; i < cap + 3; i += 1) {
+      releaseLiveCanvasLease(`canvas-${i}`);
+    }
+    expect(getActiveLiveCanvasCount()).toBe(0);
   });
 });

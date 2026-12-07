@@ -13,9 +13,10 @@ import type {
   UniformValue,
   WorkerGridSimulation,
 } from '../../registry/types';
-import { ReactionDiffusionWorkerBridge } from '../generative/ReactionDiffusionStyle';
+import type { ReactionDiffusionWorkerBridge } from '../generative/ReactionDiffusionWorkerBridge';
 import { GLSL_PRELUDE } from '../glsl/prelude.glsl';
 import { MediaPipeline, DEFAULT_MEDIA_GRADING, quantizeAngleToGlyph } from '../realtime/MediaPipeline';
+import { isLowPowerDevice } from './runtimeProfile';
 import { GlyphAtlas } from './GlyphAtlas';
 import { WebGLInstancedRenderer } from './WebGLInstancedRenderer';
 import {
@@ -41,6 +42,9 @@ export interface AsciiEngineOptions {
   readonly fontSizeCssPx?: number;
   readonly dpr?: number;
   readonly defaultRamp?: string;
+  readonly maxAtlasSize?: number;
+  readonly lowPowerMode?: boolean;
+  readonly targetFps?: number;
 }
 
 const DEFAULT_RAMP = ' .:-=+*#%@';
@@ -138,7 +142,7 @@ export class AsciiEngine {
 
   private rampChars: string[];
   private rampString: string;
-  private sortedDenseRamp: string;
+  private sortedDenseRamp: string | null = null;
   private activeRampIsDensePreset = false;
   private filterMode: AtlasFilterMode = 'linear';
   private grading: MediaGradingParams = { ...DEFAULT_MEDIA_GRADING };
@@ -164,6 +168,9 @@ export class AsciiEngine {
   private continuousRafId: number | null = null;
   private dirtyRafId: number | null = null;
   private lastTickMs = 0;
+  private lastRenderMs = 0;
+  private targetFps: number;
+  private slowFrameStreak = 0;
   private fpsWindowStartMs = 0;
   private fpsFrameCount = 0;
   private currentFps = 0;
@@ -184,6 +191,8 @@ export class AsciiEngine {
       1,
       options.dpr ?? (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1)
     );
+    const lowPower = options.lowPowerMode ?? isLowPowerDevice();
+    this.targetFps = options.targetFps ?? (lowPower ? 30 : 0);
 
     this.rampString = resolveRampChars(options.defaultRamp ?? DEFAULT_RAMP);
     this.rampChars = Array.from(this.rampString);
@@ -192,16 +201,17 @@ export class AsciiEngine {
       fontFamily: options.fontFamily,
       fontSizeCssPx: options.fontSizeCssPx ?? 12,
       dpr: this.dpr,
+      maxAtlasSize: options.maxAtlasSize,
       filterMode: this.filterMode,
     });
     this.atlas.ensureGlyphs(this.rampString + '-|/\\');
-    this.sortedDenseRamp = this.atlas.sortRampByVisualDensity(resolveRampChars('dense'));
     const initialRampInput = options.defaultRamp ?? DEFAULT_RAMP;
     if (initialRampInput === 'dense' || initialRampInput === resolveRampChars('dense')) {
       this.activeRampIsDensePreset = true;
-      this.rampString = this.sortedDenseRamp;
-      this.rampChars = Array.from(this.sortedDenseRamp);
-      this.atlas.ensureGlyphs(this.sortedDenseRamp);
+      const sorted = this.getOrComputeSortedDenseRamp();
+      this.rampString = sorted;
+      this.rampChars = Array.from(sorted);
+      this.atlas.ensureGlyphs(sorted);
     }
 
     this.renderer = new WebGLInstancedRenderer(canvas, {
@@ -445,7 +455,13 @@ export class AsciiEngine {
       const { cols, rows } = this.computeGridDims();
       this.workerSim = plugin.createSimulation(cols, rows, this.simSeed);
       if (plugin.id === 'reaction-diffusion' && typeof Worker !== 'undefined') {
-        this.rdWorkerBridge = new ReactionDiffusionWorkerBridge(cols, rows, this.simSeed);
+        void import('../generative/ReactionDiffusionWorkerBridge').then(
+          ({ ReactionDiffusionWorkerBridge: WorkerBridge }) => {
+            if (this.disposed || this.activePlugin?.id !== 'reaction-diffusion') return;
+            const latest = this.computeGridDims();
+            this.rdWorkerBridge = new WorkerBridge(latest.cols, latest.rows, this.simSeed);
+          }
+        );
       }
     }
 
@@ -631,15 +647,22 @@ export class AsciiEngine {
     this.scheduleUiNotify();
   }
 
+  private getOrComputeSortedDenseRamp(): string {
+    if (!this.sortedDenseRamp) {
+      this.sortedDenseRamp = this.atlas.sortRampByVisualDensity(resolveRampChars('dense'));
+    }
+    return this.sortedDenseRamp;
+  }
+
   public setRamp(ramp: string, sortByDensity = false): void {
     const resolved = resolveRampChars(ramp);
     const isDensePreset =
       ramp === 'dense' ||
       ramp === BUILTIN_RAMPS.dense ||
-      ramp === this.sortedDenseRamp;
+      (this.sortedDenseRamp !== null && ramp === this.sortedDenseRamp);
     this.activeRampIsDensePreset = isDensePreset;
     this.rampString = isDensePreset
-      ? this.sortedDenseRamp
+      ? this.getOrComputeSortedDenseRamp()
       : sortByDensity
         ? this.atlas.sortRampByVisualDensity(resolved)
         : resolved;
@@ -825,9 +848,9 @@ export class AsciiEngine {
     const rebuilt = await this.atlas.refreshAfterFontsReady();
     if (this.disposed || !rebuilt) return false;
 
-    this.sortedDenseRamp = this.atlas.sortRampByVisualDensity(resolveRampChars('dense'));
+    this.sortedDenseRamp = null;
     if (this.activeRampIsDensePreset) {
-      this.rampString = this.sortedDenseRamp;
+      this.rampString = this.getOrComputeSortedDenseRamp();
       this.rampChars = Array.from(this.rampString);
       this.atlas.ensureGlyphs(this.rampString);
     }
@@ -902,11 +925,34 @@ export class AsciiEngine {
     const tick = (nowMs: number): void => {
       if (generation !== this.loopGeneration || this.exportHold) return;
 
+      const minIntervalMs = this.targetFps > 0 ? 1000 / this.targetFps - 2 : 0;
+      if (minIntervalMs > 0 && !this.dirty && nowMs - this.lastRenderMs < minIntervalMs) {
+        if (generation === this.loopGeneration && this.shouldRunContinuousLoop()) {
+          this.continuousRafId = requestAnimationFrame(tick);
+        } else {
+          this.continuousRafId = null;
+        }
+        return;
+      }
+
       const dtSec = Math.min(0.1, Math.max(0, (nowMs - this.lastTickMs) / 1000));
       this.lastTickMs = nowMs;
+      this.lastRenderMs = nowMs;
 
+      const workStartMs = performance.now();
       const rendered = this.renderStep(nowMs, dtSec, this.dirty);
+      const workElapsedMs = performance.now() - workStartMs;
       this.dirty = false;
+
+      if (workElapsedMs > 28) {
+        this.slowFrameStreak += 1;
+        if (this.slowFrameStreak >= 6 && this.targetFps === 0) {
+          // Adaptive low-power cap when device frame budget stays under 30fps
+          this.targetFps = 30;
+        }
+      } else {
+        this.slowFrameStreak = 0;
+      }
 
       if (rendered) {
         this.fpsFrameCount += 1;
@@ -1997,7 +2043,7 @@ void main() {
       aspectRatio: metrics.aspectRatio,
       fontSize: metrics.fontSizeCssPx,
       ramp: this.rampString,
-      sortedDenseRamp: this.sortedDenseRamp,
+      sortedDenseRamp: this.sortedDenseRamp ?? resolveRampChars('dense'),
       filterMode: this.filterMode,
       grading: this.grading,
       palette: this.palette,

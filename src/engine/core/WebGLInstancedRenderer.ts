@@ -1169,20 +1169,39 @@ export class WebGLInstancedRenderer {
   }
 
   private initGpuResources(): void {
-    const gl = this.canvas.getContext('webgl2', {
-      alpha: true,
-      antialias: false,
-      premultipliedAlpha: true,
-      preserveDrawingBuffer: true,
-      powerPreference: 'high-performance',
-    });
+    let gl: WebGL2RenderingContext | null = null;
+    try {
+      gl = this.canvas.getContext('webgl2', {
+        alpha: true,
+        antialias: false,
+        premultipliedAlpha: true,
+        preserveDrawingBuffer: true,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      gl = null;
+    }
 
     if (!gl) {
-      this.contextLost = true;
-      this.fallback2d = new Canvas2DRenderer(this.canvas);
-      this.usingFallback2d = this.fallback2d.hasContext();
+      this.enableFallback2d();
       return;
     }
+
+    try {
+      this.initWebGL2Programs(gl);
+    } catch {
+      this.enableFallback2d();
+    }
+  }
+
+  private enableFallback2d(): void {
+    this.gl = null;
+    this.contextLost = true;
+    this.fallback2d = new Canvas2DRenderer(this.canvas);
+    this.usingFallback2d = this.fallback2d.hasContext();
+  }
+
+  private initWebGL2Programs(gl: WebGL2RenderingContext): void {
 
     const vert = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE);
     const frag = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE);

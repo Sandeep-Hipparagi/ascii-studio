@@ -14,9 +14,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 
-import {
+import type {
   AudioAnalyzer,
-  type AudioAnalyzerState,
+  AudioAnalyzerState,
 } from '../engine/audio/AudioAnalyzer';
 import { AsciiEngine } from '../engine/core/AsciiEngine';
 import {
@@ -567,9 +567,12 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
     stopWebcamStream,
   ]);
 
-  const getAudioAnalyzer = useCallback((): AudioAnalyzer => {
+  const getAudioAnalyzer = useCallback(async (): Promise<AudioAnalyzer> => {
     if (!audioAnalyzerRef.current) {
-      audioAnalyzerRef.current = new AudioAnalyzer();
+      const { AudioAnalyzer: AnalyzerCtor } = await import('../engine/audio/AudioAnalyzer');
+      if (!audioAnalyzerRef.current) {
+        audioAnalyzerRef.current = new AnalyzerCtor();
+      }
     }
     return audioAnalyzerRef.current;
   }, []);
@@ -606,7 +609,7 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
   const toggleAudioMic = useCallback(async (): Promise<void> => {
     const engine = engineRef.current;
     if (!engine) return;
-    const analyzer = getAudioAnalyzer();
+    const analyzer = await getAudioAnalyzer();
 
     if (analyzer.getState().source === 'mic' && analyzer.getState().active) {
       stopAudio();
@@ -624,7 +627,7 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
     async (file: File): Promise<void> => {
       const engine = engineRef.current;
       if (!engine) return;
-      const analyzer = getAudioAnalyzer();
+      const analyzer = await getAudioAnalyzer();
 
       const next = await analyzer.startAudioFile(file, (bands) => {
         engineRef.current?.setAudioBands(bands[0], bands[1], bands[2], bands[3]);

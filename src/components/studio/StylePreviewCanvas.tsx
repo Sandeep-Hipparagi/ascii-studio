@@ -77,6 +77,7 @@ function getSharedPreviewHost(): SharedPreviewHost | null {
   const engine = new AsciiEngine(offscreenCanvas, {
     fontSizeCssPx: PREVIEW_FONT_SIZE,
     dpr: 1,
+    maxAtlasSize: 1024,
   });
   engine.resize(PREVIEW_W, PREVIEW_H, 1);
   engine.setMediaInput(fallbackCanvas);
