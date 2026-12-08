@@ -17,6 +17,7 @@ import type { ReactionDiffusionWorkerBridge } from '../generative/ReactionDiffus
 import { GLSL_PRELUDE } from '../glsl/prelude.glsl';
 import { MediaPipeline, DEFAULT_MEDIA_GRADING, quantizeAngleToGlyph } from '../realtime/MediaPipeline';
 import { isLowPowerDevice } from './runtimeProfile';
+import { computeContainRect, computeMediaGridDims } from './gridSizing';
 import { GlyphAtlas } from './GlyphAtlas';
 import { WebGLInstancedRenderer } from './WebGLInstancedRenderer';
 import {
@@ -48,6 +49,7 @@ export interface AsciiEngineOptions {
   readonly maxAtlasSize?: number;
   readonly lowPowerMode?: boolean;
   readonly targetFps?: number;
+  readonly fitToMediaAspect?: boolean;
 }
 
 const DEFAULT_RAMP = ' .:-=+*#%@';
@@ -106,8 +108,11 @@ export class AsciiEngine {
   private readonly renderer: WebGLInstancedRenderer;
   private readonly media: MediaPipeline;
 
+  private containerCssW = 640;
+  private containerCssH = 360;
   private viewportCssW = 640;
   private viewportCssH = 360;
+  private readonly fitToMediaAspect: boolean;
   private dpr: number;
 
   private sourceKind: EngineSourceKind = 'media';
@@ -152,7 +157,7 @@ export class AsciiEngine {
   private palette: PaletteConfig = {
     colorMode: 'source',
     fgRgba: [240, 245, 240, 255],
-    bgRgba: [10, 12, 14, 255],
+    bgRgba: [0, 0, 0, 255],
   };
   private postFx: PostFxUniforms = {
     crtScanlineIntensity: 0,
@@ -190,6 +195,7 @@ export class AsciiEngine {
 
   public constructor(canvas: HTMLCanvasElement, options: AsciiEngineOptions = {}) {
     this.canvas = canvas;
+    this.fitToMediaAspect = Boolean(options.fitToMediaAspect);
     this.dpr = Math.max(
       1,
       options.dpr ?? (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1)
@@ -255,18 +261,46 @@ export class AsciiEngine {
     const nextDpr = Math.max(1, dpr);
 
     const dprChanged = nextDpr !== this.dpr;
-    this.viewportCssW = nextW;
-    this.viewportCssH = nextH;
+    this.containerCssW = nextW;
+    this.containerCssH = nextH;
     this.dpr = nextDpr;
 
     if (dprChanged) {
       this.atlas.updateTypography(this.atlas.getMetrics().fontSizeCssPx, nextDpr);
     }
 
-    this.renderer.resize(nextW * nextDpr, nextH * nextDpr);
+    this.syncFittedCanvasSize();
     this.media.markDirty();
     this.markDirty();
     this.scheduleUiNotify();
+  }
+
+  private syncFittedCanvasSize(): void {
+    const mediaDims = this.fitToMediaAspect && this.sourceKind === 'media' ? this.media.getSourceDimensions() : null;
+    if (mediaDims) {
+      const m = this.atlas.getMetrics();
+      const { cols, rows, fitRect } = computeMediaGridDims({
+        containerCssW: this.containerCssW,
+        containerCssH: this.containerCssH,
+        mediaWidth: mediaDims.width,
+        mediaHeight: mediaDims.height,
+        cellAspect: m.aspectRatio,
+        cellWidthCss: m.cellWidthPx / Math.max(1, this.dpr),
+        minCellWidthCss: this.containerCssW < 768 ? 4 : 3,
+        fitMode: this.grading.fitMode,
+      });
+      this.viewportCssW = fitRect.width;
+      this.viewportCssH = fitRect.height;
+      this.renderer.resize(
+        Math.max(1, cols * m.cellWidthPx),
+        Math.max(1, rows * m.cellHeightPx)
+      );
+      return;
+    }
+
+    this.viewportCssW = this.containerCssW;
+    this.viewportCssH = this.containerCssH;
+    this.renderer.resize(this.containerCssW * this.dpr, this.containerCssH * this.dpr);
   }
 
   public getCanvas(): HTMLCanvasElement {
@@ -346,6 +380,7 @@ export class AsciiEngine {
     this.activeSampleId = sampleId;
     this.pausedVideoOnModeSwitch = false;
     this.mediaRevision += 1;
+    this.syncFittedCanvasSize();
     this.isPlaying = this.media.isContinuousMedia() || this.shouldAnimatePosterEffects();
     this.markDirty();
     this.syncScheduler();
@@ -412,6 +447,7 @@ export class AsciiEngine {
       this.isPlaying = this.media.isContinuousMedia() || this.shouldAnimatePosterEffects();
     }
     this.media.markDirty();
+    this.syncFittedCanvasSize();
     this.markDirty();
     this.syncScheduler();
     this.scheduleUiNotify();
@@ -435,6 +471,7 @@ export class AsciiEngine {
     this.sourceKind = 'generative';
     this.activeRealtimePlugin = null;
     this.activePlugin = plugin;
+    this.syncFittedCanvasSize();
     this.pluginStateMap.clear();
     this.cachedRealtimeSample = null;
     this.disposeGlslRunner();
@@ -480,6 +517,7 @@ export class AsciiEngine {
       if (id === 'cellSize' && typeof value === 'number') {
         this.atlas.updateTypography(value, this.dpr);
         this.cachedRealtimeSample = null;
+        this.syncFittedCanvasSize();
       }
       if (id === 'reveal') {
         this.revealElapsedSec = 0;
@@ -637,6 +675,7 @@ export class AsciiEngine {
 
   public setFontSize(fontSizeCssPx: number): void {
     if (this.atlas.updateTypography(fontSizeCssPx, this.dpr)) {
+      this.syncFittedCanvasSize();
       this.media.markDirty();
       this.markDirty();
       this.scheduleUiNotify();
@@ -680,6 +719,7 @@ export class AsciiEngine {
     if (this.grading.brailleMode) {
       this.atlas.ensureBrailleRange();
     }
+    this.syncFittedCanvasSize();
     this.media.markDirty();
     this.markDirty();
     this.scheduleUiNotify();
@@ -859,6 +899,7 @@ export class AsciiEngine {
     }
 
     this.media.markDirty();
+    this.syncFittedCanvasSize();
     this.markDirty();
     this.scheduleUiNotify();
     return true;
@@ -1029,7 +1070,9 @@ export class AsciiEngine {
           this.grading.fitMode,
           subX,
           subY,
-          force
+          force,
+          cols,
+          rows
         );
 
         const isPoster = this.activeRealtimePlugin.id === 'poster-glyph';
@@ -1096,7 +1139,9 @@ export class AsciiEngine {
           viewH,
           metrics,
           this.grading,
-          force
+          force,
+          cols,
+          rows
         );
         if (!cellField) return false;
       }
@@ -1993,6 +2038,23 @@ void main() {
 
   private computeGridDims(): { cols: number; rows: number } {
     const m = this.atlas.getMetrics();
+    const mediaDims =
+      this.fitToMediaAspect && this.sourceKind === 'media'
+        ? this.media.getSourceDimensions()
+        : null;
+    if (mediaDims) {
+      const { cols, rows } = computeMediaGridDims({
+        containerCssW: this.containerCssW,
+        containerCssH: this.containerCssH,
+        mediaWidth: mediaDims.width,
+        mediaHeight: mediaDims.height,
+        cellAspect: m.aspectRatio,
+        cellWidthCss: m.cellWidthPx / Math.max(1, this.dpr),
+        minCellWidthCss: this.containerCssW < 768 ? 4 : 3,
+        fitMode: this.grading.fitMode,
+      });
+      return { cols, rows };
+    }
     return {
       cols: Math.max(1, Math.floor(this.canvas.width / Math.max(1, m.cellWidthPx))),
       rows: Math.max(1, Math.floor(this.canvas.height / Math.max(1, m.cellHeightPx))),
@@ -2037,6 +2099,7 @@ void main() {
   private buildSnapshot(): AsciiEngineSnapshot {
     const metrics = this.atlas.getMetrics();
     const { cols, rows } = this.computeGridDims();
+    const mediaDims = this.sourceKind === 'media' ? this.media.getSourceDimensions() : null;
     const activeStyleId =
       this.sourceKind === 'generative'
         ? this.activePlugin?.id ?? null
@@ -2059,6 +2122,8 @@ void main() {
       fps: this.currentFps,
       cols,
       rows,
+      mediaWidth: mediaDims?.width ?? 0,
+      mediaHeight: mediaDims?.height ?? 0,
       aspectRatio: metrics.aspectRatio,
       fontSize: metrics.fontSizeCssPx,
       ramp: this.rampString,

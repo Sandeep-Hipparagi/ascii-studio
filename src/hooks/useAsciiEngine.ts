@@ -112,8 +112,10 @@ const SERVER_SNAPSHOT: AsciiEngineSnapshot = {
   fps: 0,
   cols: 80,
   rows: 40,
+  mediaWidth: 0,
+  mediaHeight: 0,
   aspectRatio: 0.6,
-  fontSize: 12,
+  fontSize: 7,
   ramp: ' .:-=+*#%@',
   sortedDenseRamp:
     " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
@@ -122,7 +124,7 @@ const SERVER_SNAPSHOT: AsciiEngineSnapshot = {
   palette: {
     colorMode: 'source',
     fgRgba: [240, 245, 240, 255],
-    bgRgba: [10, 12, 14, 255],
+    bgRgba: [0, 0, 0, 255],
   },
   postFx: {
     crtScanlineIntensity: 0,
@@ -194,8 +196,9 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
 
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const engine = new AsciiEngine(canvas, {
-      fontSizeCssPx: 12,
+      fontSizeCssPx: 7,
       dpr,
+      fitToMediaAspect: true,
     });
     engineRef.current = engine;
 
@@ -527,12 +530,23 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
           hasDims && (img.naturalWidth > MAX_MEDIA_DIM_PX || img.naturalHeight > MAX_MEDIA_DIM_PX);
         const bitmap =
           !isVector && oversized && hasDims
-            ? await createImageBitmap(img, {
+            ? await createImageBitmap(file, {
                 resizeWidth: Math.min(img.naturalWidth, MAX_MEDIA_DIM_PX),
                 resizeHeight: Math.min(img.naturalHeight, MAX_MEDIA_DIM_PX),
                 resizeQuality: 'medium',
-              })
-            : await createImageBitmap(img);
+                imageOrientation: 'from-image',
+              }).catch(() =>
+                createImageBitmap(img, {
+                  resizeWidth: Math.min(img.naturalWidth, MAX_MEDIA_DIM_PX),
+                  resizeHeight: Math.min(img.naturalHeight, MAX_MEDIA_DIM_PX),
+                  resizeQuality: 'medium',
+                })
+              )
+            : !isVector
+              ? await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() =>
+                  createImageBitmap(img)
+                )
+              : await createImageBitmap(img);
 
         sampleRequestSeqRef.current += 1;
         hasCustomMediaRef.current = true;

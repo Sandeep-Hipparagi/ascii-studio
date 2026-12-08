@@ -146,6 +146,8 @@ export interface AsciiEngineSnapshot {
   readonly fps: number;
   readonly cols: number;
   readonly rows: number;
+  readonly mediaWidth: number;
+  readonly mediaHeight: number;
   readonly aspectRatio: number;
   readonly fontSize: number;
   readonly ramp: string;

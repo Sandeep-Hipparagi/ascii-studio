@@ -279,6 +279,15 @@ export class MediaPipeline {
     return this.activeVideoEl;
   }
 
+  public getSourceDimensions(): { width: number; height: number } | null {
+    if (!this.source) return null;
+    const drawable = this.resolveDrawable();
+    if (!drawable) return null;
+    const { srcW, srcH } = this.getDrawableDimensions(drawable);
+    if (srcW <= 0 || srcH <= 0) return null;
+    return { width: srcW, height: srcH };
+  }
+
   /**
    * Downsamples the active media source to `(cols * subX) x (rows * subY)` and
    * returns its raw RGBA8 pixel buffer without executing built-in grading kernels.
@@ -290,7 +299,9 @@ export class MediaPipeline {
     fitMode: MediaFitMode,
     subX = 1,
     subY = 1,
-    force = false
+    force = false,
+    targetCols?: number,
+    targetRows?: number
   ): { cols: number; rows: number; sampleW: number; sampleH: number; rgba: Uint8ClampedArray } | null {
     if (!this.source) return null;
 
@@ -306,8 +317,8 @@ export class MediaPipeline {
 
     this.staticDirty = false;
 
-    const cols = Math.max(1, Math.floor(viewportW / Math.max(1, metrics.cellWidthPx)));
-    const rows = Math.max(1, Math.floor(viewportH / Math.max(1, metrics.cellHeightPx)));
+    const cols = targetCols ?? Math.max(1, Math.floor(viewportW / Math.max(1, metrics.cellWidthPx)));
+    const rows = targetRows ?? Math.max(1, Math.floor(viewportH / Math.max(1, metrics.cellHeightPx)));
     const sampleW = cols * Math.max(1, subX);
     const sampleH = rows * Math.max(1, subY);
 
@@ -450,7 +461,9 @@ export class MediaPipeline {
     viewportH: number,
     metrics: GlyphAtlasMetrics,
     params: MediaGradingParams,
-    force = false
+    force = false,
+    targetCols?: number,
+    targetRows?: number
   ): CellFieldOutput | null {
     if (!this.source) return null;
 
@@ -466,8 +479,8 @@ export class MediaPipeline {
 
     this.staticDirty = false;
 
-    const cols = Math.max(1, Math.floor(viewportW / Math.max(1, metrics.cellWidthPx)));
-    const rows = Math.max(1, Math.floor(viewportH / Math.max(1, metrics.cellHeightPx)));
+    const cols = targetCols ?? Math.max(1, Math.floor(viewportW / Math.max(1, metrics.cellWidthPx)));
+    const rows = targetRows ?? Math.max(1, Math.floor(viewportH / Math.max(1, metrics.cellHeightPx)));
 
     const subX = params.brailleMode ? 2 : 1;
     const subY = params.brailleMode ? 4 : 1;

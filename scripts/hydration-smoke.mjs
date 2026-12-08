@@ -398,6 +398,74 @@ async function runBrowserChecks(browserBin, baseUrl) {
     };
 
     await testSampleSelection('Odissi Trio', false);
+
+    // Step 3 Compare layer registration & #000 parity check across 375 / 768 / 1440 px
+    await pageCdp.send('Runtime.evaluate', {
+      expression: `(() => {
+        const cmp = document.querySelector('button[aria-label="Compare before and after split"]');
+        if (cmp && cmp.getAttribute('aria-pressed') !== 'true') cmp.click();
+      })()`,
+      returnByValue: true,
+    });
+    for (const vpWidth of [375, 768, 1440]) {
+      const vpHeight = vpWidth === 375 ? 812 : vpWidth === 768 ? 1024 : 900;
+      await pageCdp.send('Emulation.setDeviceMetricsOverride', {
+        width: vpWidth,
+        height: vpHeight,
+        deviceScaleFactor: vpWidth === 375 ? 2 : 1,
+        mobile: vpWidth < 768,
+        screenWidth: vpWidth,
+        screenHeight: vpHeight,
+      });
+      await pageCdp.send('Runtime.evaluate', {
+        expression: `document.getElementById('studio')?.scrollIntoView({ behavior: 'instant', block: 'start' })`,
+        returnByValue: true,
+      });
+      await new Promise((r) => setTimeout(r, 600));
+      const boxRes = await pageCdp.send('Runtime.evaluate', {
+        expression: `(() => {
+          const studio = document.getElementById('studio');
+          const bLayer = document.querySelector('[data-compare-layer="before"]');
+          const aLayer = document.querySelector('[data-compare-layer="after"]');
+          const bCanvas = bLayer?.querySelector('canvas');
+          const aCanvas = aLayer?.querySelector('canvas');
+          const divider = document.querySelector('[data-compare-divider="true"]');
+          const gridText = Array.from(studio?.querySelectorAll('span') ?? [])
+            .map((s) => s.textContent?.trim() ?? '')
+            .find((t) => /^\\d+\\s*×\\s*\\d+$/.test(t)) ?? '';
+          if (!bCanvas || !aCanvas) return { ok: false, reason: 'missing compare canvases' };
+          const br = bCanvas.getBoundingClientRect();
+          const ar = aCanvas.getBoundingClientRect();
+          const dr = divider ? divider.getBoundingClientRect() : null;
+          return {
+            ok: true,
+            gridText,
+            beforeBg: getComputedStyle(bLayer).backgroundColor,
+            afterBg: getComputedStyle(aLayer).backgroundColor,
+            dividerW: dr ? Math.round(dr.width) : 0,
+            before: { left: br.left, top: br.top, width: br.width, height: br.height },
+            after: { left: ar.left, top: ar.top, width: ar.width, height: ar.height },
+          };
+        })()`,
+        returnByValue: true,
+      });
+      const v = boxRes.result?.value;
+      if (!v?.ok) {
+        throw new Error(`Compare check failed at ${vpWidth}px: ${JSON.stringify(v)}`);
+      }
+      const dMax = Math.max(
+        Math.abs(v.before.left - v.after.left),
+        Math.abs(v.before.top - v.after.top),
+        Math.abs(v.before.width - v.after.width),
+        Math.abs(v.before.height - v.after.height)
+      );
+      if (dMax > 1 || v.before.width <= 0 || v.beforeBg !== 'rgb(0, 0, 0)' || v.afterBg !== 'rgb(0, 0, 0)' || v.dividerW !== 1) {
+        throw new Error(`Compare registration mismatch at ${vpWidth}px: ${JSON.stringify(v)}`);
+      }
+      console.log(`  [browser] Compare ${vpWidth}px aligned (${Math.round(v.before.width)}x${Math.round(v.before.height)}, grid=${v.gridText}, divider=${v.dividerW}px)`);
+    }
+    await pageCdp.send('Emulation.clearDeviceMetricsOverride');
+
     await testSampleSelection('Golden Mandala Bloom', true);
   } finally {
     session?.closeAll();

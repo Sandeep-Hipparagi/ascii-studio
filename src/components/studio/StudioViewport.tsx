@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 
 import type { AudioAnalyzerState } from '../../engine/audio/AudioAnalyzer';
+import { computeContainRect } from '../../engine/core/gridSizing';
 import type { AsciiEngineSnapshot } from '../../engine/core/types';
 import {
   CURATED_SAMPLE_ASSETS,
@@ -124,6 +125,10 @@ export function StudioViewport({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
+    width: 640,
+    height: 360,
+  });
 
   // Paste-from-clipboard image / video / audio support
   useEffect(() => {
@@ -290,6 +295,24 @@ export function StudioViewport({
     return () => container.removeEventListener('wheel', handleWheel);
   }, [containerRef]);
 
+  // Track stage CSS dimensions so Original and ASCII Compare layers align to the identical contain box
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const syncStage = (): void => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const w = Math.round(rect.width);
+        const h = Math.round(rect.height);
+        setStageSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      }
+    };
+    syncStage();
+    const observer = new ResizeObserver(syncStage);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [containerRef]);
+
   // Keep Before/After raw source canvas synchronized with Real-Time media frames & viewport size
   useEffect(() => {
     if (!isCompareActive) return;
@@ -334,7 +357,9 @@ export function StudioViewport({
     snapshot.isPlaying,
     snapshot.isVideoOrWebcam,
     snapshot.isWebcamActive,
+    snapshot.mediaHeight,
     snapshot.mediaRevision,
+    snapshot.mediaWidth,
     snapshot.rows,
   ]);
 
@@ -495,6 +520,22 @@ export function StudioViewport({
     transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
     transformOrigin: 'center center',
   };
+  const fittedBox =
+    snapshot.sourceKind === 'media' && snapshot.mediaWidth > 0 && snapshot.mediaHeight > 0
+      ? computeContainRect(
+          stageSize.width,
+          stageSize.height,
+          snapshot.mediaWidth,
+          snapshot.mediaHeight,
+          snapshot.grading.fitMode
+        )
+      : { left: 0, top: 0, width: stageSize.width, height: stageSize.height };
+  const fittedBoxStyle = {
+    left: `${fittedBox.left}px`,
+    top: `${fittedBox.top}px`,
+    width: `${fittedBox.width}px`,
+    height: `${fittedBox.height}px`,
+  };
 
   return (
     <div
@@ -502,7 +543,7 @@ export function StudioViewport({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className="relative flex h-full w-full flex-1 items-center justify-center overflow-hidden bg-zinc-950"
+      className="relative flex h-full w-full flex-1 items-center justify-center overflow-hidden bg-black"
     >
       {/* Interactive Pan/Zoom/Pointer Stage Surface */}
       <div
@@ -510,7 +551,7 @@ export function StudioViewport({
         onPointerMove={handleStagePointerMove}
         onPointerUp={handleStagePointerUp}
         onPointerCancel={handleStagePointerUp}
-        className={`relative h-full w-full ${
+        className={`relative h-full w-full bg-black ${
           isInteractiveSeeding || zoom > 1.01 ? 'touch-none' : 'touch-pan-y'
         } ${
           isInteractiveSeeding
@@ -522,12 +563,16 @@ export function StudioViewport({
       >
         {/* Bottom Before Layer: Un-stylized Source Media (Real-Time Compare Mode) */}
         {isCompareActive && (
-          <div className="pointer-events-none absolute inset-0 overflow-hidden">
-            <div className="h-full w-full" style={stageTransformStyle}>
+          <div
+            data-compare-layer="before"
+            className="pointer-events-none absolute inset-0 overflow-hidden bg-black"
+          >
+            <div className="relative h-full w-full" style={stageTransformStyle}>
               <canvas
                 ref={compareCanvasRef}
                 aria-hidden="true"
-                className="pointer-events-none block h-full w-full"
+                style={fittedBoxStyle}
+                className="pointer-events-none absolute block bg-black"
               />
             </div>
           </div>
@@ -535,19 +580,21 @@ export function StudioViewport({
 
         {/* Top After Layer: ASCII Canvas clipped at split handle when Compare is active */}
         <div
-          className="pointer-events-none absolute inset-0"
+          data-compare-layer="after"
+          className="pointer-events-none absolute inset-0 bg-black"
           style={
             isCompareActive
               ? { clipPath: `inset(0 0 0 ${(splitPos * 100).toFixed(3)}%)` }
               : undefined
           }
         >
-          <div className="h-full w-full" style={stageTransformStyle}>
+          <div className="relative h-full w-full" style={stageTransformStyle}>
             <canvas
               ref={canvasRef}
               role="img"
               aria-label={`ASCII Studio live ${snapshot.activeStyleId ?? 'ascii'} canvas rendering ${snapshot.cols} by ${snapshot.rows} characters`}
-              className="pointer-events-none block h-full w-full"
+              style={fittedBoxStyle}
+              className="pointer-events-none absolute block bg-black"
             />
           </div>
         </div>
@@ -580,7 +627,10 @@ export function StudioViewport({
           style={{ left: `${(splitPos * 100).toFixed(3)}%` }}
           className="group absolute inset-y-0 z-10 w-6 -translate-x-1/2 touch-none cursor-ew-resize focus:outline-none"
         >
-          <div className="mx-auto h-full w-[2px] bg-emerald-400/90 shadow-[0_0_12px_rgba(16,185,129,0.55)]" />
+          <div
+            data-compare-divider="true"
+            className="mx-auto h-full w-px bg-zinc-100/90 shadow-[0_0_8px_rgba(255,255,255,0.45)]"
+          />
           <div className="pointer-events-none absolute top-14 right-4 rounded bg-zinc-950/85 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-200 border border-zinc-800/90 backdrop-blur">
             Original
           </div>
