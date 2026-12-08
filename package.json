@@ -19,7 +19,8 @@
     "smoke": "node scripts/hydration-smoke.mjs",
     "prep:media": "node scripts/prep-media.mjs",
     "samples:tune": "node scripts/tune-samples.mjs",
-    "samples:optimize": "node scripts/optimize-samples.mjs"
+    "samples:optimize": "node scripts/optimize-samples.mjs",
+    "samples:qa": "node scripts/qa-samples.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.487.0",

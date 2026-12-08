@@ -233,7 +233,7 @@ export function analyzeLumaMetrics(
   const pctDark = (darkCount / n) * 100;
   const pctBright = (brightCount / n) * 100;
   const isWhiteBackground = borderMean > 0.85 && borderBright / Math.max(1, borderCount) > 0.72;
-  const isSilhouetteLike = (pctDark >= 72 && borderMean < 0.06) || isWhiteBackground;
+  const isSilhouetteLike = (pctDark >= 52 && borderMean < 0.05) || isWhiteBackground;
 
   return {
     width,
@@ -515,13 +515,25 @@ export function applyClahe(
       const x1 = Math.floor(((tx + 1) * width) / txCount);
       const tileArea = Math.max(1, (x1 - x0) * (y1 - y0));
 
+      let tileMax = 0;
       const hist = new Float32Array(bins);
       for (let y = y0; y < y1; y += 1) {
         const off = y * width;
         for (let x = x0; x < x1; x += 1) {
-          const b = Math.min(bins - 1, Math.max(0, Math.round(clamp01(src[off + x] ?? 0) * (bins - 1))));
+          const val = clamp01(src[off + x] ?? 0);
+          if (val > tileMax) tileMax = val;
+          const b = Math.min(bins - 1, Math.max(0, Math.round(val * (bins - 1))));
           hist[b] = (hist[b] ?? 0) + 1;
         }
+      }
+
+      const cdfOffset = (ty * txCount + tx) * bins;
+      // Leave near-black corner/backdrop tiles un-amplified so dark vignettes stay clean
+      if (tileMax < 0.14) {
+        for (let b = 0; b < bins; b += 1) {
+          cdfs[cdfOffset + b] = b / (bins - 1);
+        }
+        continue;
       }
 
       const limit = Math.max(1, (clipLimit * tileArea) / bins);
@@ -539,15 +551,15 @@ export function applyClahe(
         hist[b] = (hist[b] ?? 0) + redist;
       }
 
-      const cdfOffset = (ty * txCount + tx) * bins;
       let running = 0;
       for (let b = 0; b < bins; b += 1) {
         running += hist[b] ?? 0;
         cdfs[cdfOffset + b] = running / tileArea;
       }
-      // Keep pure black anchored if the tile is predominantly black backdrop
-      if ((hist[0] ?? 0) > tileArea * 0.5) {
+      // Keep pure black anchored if the tile is predominantly dark backdrop
+      if ((hist[0] ?? 0) + (hist[1] ?? 0) + (hist[2] ?? 0) > tileArea * 0.4) {
         cdfs[cdfOffset] = 0;
+        cdfs[cdfOffset + 1] = 0;
       }
     }
   }
@@ -585,7 +597,10 @@ export function applyClahe(
       const top = c00 + (c10 - c00) * fx;
       const bot = c01 + (c11 - c01) * fx;
       const eq = clamp01(top + (bot - top) * fy);
-      dst[idx] = v * (1 - alpha) + eq * alpha;
+      // Taper CLAHE smoothly in deep shadows so dark vignettes do not turn grey
+      const shadowTaper = v <= 0.03 ? 0 : v >= 0.12 ? 1 : (v - 0.03) / 0.09;
+      const wAlpha = alpha * shadowTaper;
+      dst[idx] = v * (1 - wAlpha) + eq * wAlpha;
     }
   }
 
@@ -610,18 +625,18 @@ export function solveAutoGamma(
   for (let i = 0; i < src.length; i += 1) {
     const v = clamp01(src[i] ?? 0);
     totalSum += v;
-    if (v > 0.025) activeCount += 1;
+    if (v > 0.03) activeCount += 1;
   }
 
-  // On pure-black studio backdrops (>65% near-black), solve against foreground
-  // pixels so a pitch-black background does not force over-brightening the subject.
-  const useForeground = activeCount > 16 && activeCount < src.length * 0.35;
+  // On dark studio backdrops (>48% near-black), solve against foreground
+  // pixels so a pitch-black background does not over-brighten the subject or vignette.
+  const useForeground = activeCount > 16 && activeCount < src.length * 0.52;
   const evalMean = (gamma: number): number => {
     let sum = 0;
     let count = 0;
     for (let i = 0; i < src.length; i += 1) {
       const v = clamp01(src[i] ?? 0);
-      if (useForeground && v <= 0.025) continue;
+      if (useForeground && v <= 0.03) continue;
       sum += v <= 0 ? 0 : Math.pow(v, gamma);
       count += 1;
     }
@@ -820,15 +835,23 @@ export function histogramEqualiseLuma(
 
   const bins = 256;
   const hist = new Uint32Array(bins);
+  // Ignore near-black studio backdrop pixels below bin 8 (~0.03) when building active CDF
+  const bgBinCutoff = 8;
+  let activeTotal = 0;
   for (let i = 0; i < n; i += 1) {
     const b = Math.min(bins - 1, Math.max(0, Math.round(clamp01(cells[i] ?? 0) * (bins - 1))));
     hist[b] = (hist[b] ?? 0) + 1;
+    if (b > bgBinCutoff) activeTotal += 1;
   }
+
+  const useActiveMask = activeTotal >= n * 0.12 && activeTotal < n * 0.85;
+  const startBin = useActiveMask ? bgBinCutoff + 1 : 0;
+  const effectiveTotal = useActiveMask ? activeTotal : n;
 
   const cdf = new Uint32Array(bins);
   let acc = 0;
   let cdfMin = -1;
-  for (let b = 0; b < bins; b += 1) {
+  for (let b = startBin; b < bins; b += 1) {
     acc += hist[b] ?? 0;
     cdf[b] = acc;
     if (cdfMin < 0 && acc > 0) {
@@ -836,12 +859,24 @@ export function histogramEqualiseLuma(
     }
   }
 
-  const denom = Math.max(1, n - Math.max(0, cdfMin));
+  const denom = Math.max(1, effectiveTotal - Math.max(0, cdfMin));
+  const bgFloor = startBin / (bins - 1);
   for (let i = 0; i < n; i += 1) {
     const v = clamp01(cells[i] ?? 0);
+    if (useActiveMask && v <= bgFloor) {
+      dst[i] = v;
+      continue;
+    }
     const b = Math.min(bins - 1, Math.max(0, Math.round(v * (bins - 1))));
-    const eq = clamp01(((cdf[b] ?? 0) - Math.max(0, cdfMin)) / denom);
-    dst[i] = clamp01(v * (1 - alpha) + eq * alpha);
+    const rawEq = ((cdf[b] ?? 0) - Math.max(0, cdfMin)) / denom;
+    const eq = clamp01(useActiveMask ? bgFloor + rawEq * (1 - bgFloor) : rawEq);
+    const darkTaper = useActiveMask
+      ? v <= bgFloor + 0.05
+        ? clamp01((v - bgFloor) / 0.05)
+        : 1
+      : 1;
+    const wAlpha = alpha * darkTaper;
+    dst[i] = clamp01(v * (1 - wAlpha) + eq * wAlpha);
   }
 
   return dst;
@@ -862,9 +897,11 @@ export function deriveAutoTuneFromMetrics(metrics: LumaAnalysisMetrics): AutoTun
   }
 
   const deblock = metrics.blockinessScore >= 0.12;
+  const blackFloorAnchor =
+    metrics.pctDark >= 45 && !metrics.isWhiteBackground ? Math.max(metrics.p1, 0.015) : metrics.p1;
   const levels = {
-    enabled: metrics.p1 > 0.015 || metrics.p99 < 0.94,
-    lo: Number(metrics.p1.toFixed(4)),
+    enabled: metrics.p1 > 0.015 || metrics.p99 < 0.94 || blackFloorAnchor > metrics.p1,
+    lo: Number(blackFloorAnchor.toFixed(4)),
     hi: Number(metrics.p99.toFixed(4)),
   };
 

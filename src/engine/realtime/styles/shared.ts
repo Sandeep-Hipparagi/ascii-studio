@@ -351,9 +351,18 @@ export function applyPreprocessedLumaAndRgbInto(
       outRgb[p4 + 2] = byte;
     } else {
       const scale = (fgFloor * 255) / maxC;
-      outRgb[p4] = Math.min(255, Math.round(rIn * scale));
-      outRgb[p4 + 1] = Math.min(255, Math.round(gIn * scale));
-      outRgb[p4 + 2] = Math.min(255, Math.round(bIn * scale));
+      const rScaled = Math.min(255, rIn * scale);
+      const gScaled = Math.min(255, gIn * scale);
+      const bScaled = Math.min(255, bIn * scale);
+      const rgbLum = (0.2126 * rScaled + 0.7152 * gScaled + 0.0722 * bScaled) / 255;
+      // Gently lift saturated blue/magenta/gold highlights toward target foreground brightness
+      // while preserving hue saturation on shadows and leaving greyscale untouched.
+      const lumGap = fgFloor - rgbLum;
+      const lift = lumGap > 0.02 && y > 0.12 ? clamp01((lumGap / Math.max(0.08, fgFloor)) * 0.65 * Math.min(1, y / 0.55)) : 0;
+      const targetByte = fgFloor * 255;
+      outRgb[p4] = Math.min(255, Math.round(rScaled + (targetByte - rScaled) * lift));
+      outRgb[p4 + 1] = Math.min(255, Math.round(gScaled + (targetByte - gScaled) * lift));
+      outRgb[p4 + 2] = Math.min(255, Math.round(bScaled + (targetByte - bScaled) * lift));
     }
     outRgb[p4 + 3] = rgba[p4 + 3] ?? 255;
   }
