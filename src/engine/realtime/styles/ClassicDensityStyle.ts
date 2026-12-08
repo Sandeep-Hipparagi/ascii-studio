@@ -8,6 +8,8 @@ import type { RealtimeStylePlugin } from '../../../registry/types';
 import {
   REALTIME_RAMP_PRESETS,
   RealtimeBufferPool,
+  applyPreprocessedLumaAndRgbInto,
+  clamp01,
   extractGradedLuminanceFieldInto,
   gradeSourceRgbaInto,
   readBooleanParam,
@@ -71,7 +73,7 @@ export const ClassicDensityStyle: RealtimeStylePlugin = {
     },
   ] as const,
 
-  process({ cols, rows, rgba, params, calibratedRamp }) {
+  process({ cols, rows, rgba, params, calibratedRamp, preprocessedLuma, edgeBoost, bgKey }) {
     const cellCount = cols * rows;
     const rampKey = readStringParam(params, 'rampPreset', 'detailed') as RealtimeRampKey;
     const resolvedRamp =
@@ -85,34 +87,79 @@ export const ClassicDensityStyle: RealtimeStylePlugin = {
     const invert = readBooleanParam(params, 'invert', false);
 
     const { luma, gradedRgb, field, glyphs } = classicPool.acquire(cols, rows, cellCount);
-    extractGradedLuminanceFieldInto(
-      rgba,
-      cellCount,
-      {
-        brightness: 0,
-        contrast,
-        gamma: 1.0,
-        invert,
-        autoLevels,
-        lowPct: 0.02,
-        highPct: 0.98,
-      },
-      luma,
-      classicPool.hist
-    );
-    gradeSourceRgbaInto(rgba, cellCount, 0, contrast, invert, gradedRgb);
+    const hasPreprocessed = Boolean(preprocessedLuma && preprocessedLuma.length >= cellCount);
 
-    for (let i = 0; i < cellCount; i += 1) {
-      const y = luma[i] ?? 0;
-      const alpha = (rgba[i * 4 + 3] ?? 255) / 255;
-      const b = i * 4;
-      field[b] = y;
-      field[b + 1] = 0;
-      field[b + 2] = y;
-      field[b + 3] = alpha;
+    if (hasPreprocessed && preprocessedLuma) {
+      applyPreprocessedLumaAndRgbInto(
+        preprocessedLuma,
+        rgba,
+        cellCount,
+        { contrast, invert, bgKey },
+        luma,
+        gradedRgb
+      );
+    } else {
+      extractGradedLuminanceFieldInto(
+        rgba,
+        cellCount,
+        {
+          brightness: 0,
+          contrast,
+          gamma: 1.0,
+          invert,
+          autoLevels,
+          lowPct: 0.02,
+          highPct: 0.98,
+        },
+        luma,
+        classicPool.hist
+      );
+      gradeSourceRgbaInto(rgba, cellCount, 0, contrast, invert, gradedRgb);
+    }
 
-      const rIdx = Math.min(rampChars.length - 1, Math.max(0, Math.floor(y * rampChars.length)));
-      glyphs[i] = rampChars[rIdx] ?? ' ';
+    const boost = hasPreprocessed ? (edgeBoost ?? 0) : 0;
+    const rampMax = Math.max(0, rampChars.length - 1);
+
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const i = r * cols + c;
+        let y = luma[i] ?? 0;
+
+        if (boost > 0.001 && y > 0.015) {
+          const xm = c > 0 ? c - 1 : 0;
+          const xp = c + 1 < cols ? c + 1 : cols - 1;
+          const ym = r > 0 ? r - 1 : 0;
+          const yp = r + 1 < rows ? r + 1 : rows - 1;
+          const gx =
+            -(luma[ym * cols + xm] ?? 0) -
+            2 * (luma[r * cols + xm] ?? 0) -
+            (luma[yp * cols + xm] ?? 0) +
+            (luma[ym * cols + xp] ?? 0) +
+            2 * (luma[r * cols + xp] ?? 0) +
+            (luma[yp * cols + xp] ?? 0);
+          const gy =
+            -(luma[ym * cols + xm] ?? 0) -
+            2 * (luma[ym * cols + c] ?? 0) -
+            (luma[ym * cols + xp] ?? 0) +
+            (luma[yp * cols + xm] ?? 0) +
+            2 * (luma[yp * cols + c] ?? 0) +
+            (luma[yp * cols + xp] ?? 0);
+          const edgeMag = Math.min(1, Math.hypot(gx, gy) * 0.35);
+          y = clamp01(y + edgeMag * boost * 0.25);
+        }
+
+        const alpha = (rgba[i * 4 + 3] ?? 255) / 255;
+        const b = i * 4;
+        field[b] = y;
+        field[b + 1] = 0;
+        field[b + 2] = y;
+        field[b + 3] = alpha;
+
+        const rIdx = hasPreprocessed
+          ? Math.min(rampMax, Math.max(0, Math.round(y * rampMax)))
+          : Math.min(rampMax, Math.max(0, Math.floor(y * rampChars.length)));
+        glyphs[i] = y <= 0.004 && hasPreprocessed ? (rampChars[0] ?? ' ') : (rampChars[rIdx] ?? ' ');
+      }
     }
 
     return {

@@ -4,6 +4,10 @@
  * and workspace render identical clean-room and curated reference artwork.
  */
 
+import samplesManifest from '../../../public/samples/manifest.json';
+import type { AutoRecommendedStyleParams } from './autoTune';
+import type { AutoTuneResult } from './preprocessPipeline';
+
 export type SamplePresetId = 'calibration' | 'rings' | 'prism';
 export type CuratedSampleCategory = 'image' | 'video' | 'procedural';
 
@@ -16,6 +20,70 @@ export interface CuratedSampleAsset {
   readonly durationLabel?: string;
   readonly defaultStyleId?: string;
   readonly defaultStyleParams?: Readonly<Record<string, number | string | boolean>>;
+  readonly autoTune?: AutoTuneResult;
+  readonly recommendedParams?: AutoRecommendedStyleParams;
+}
+
+interface ManifestSampleRecord {
+  readonly id: string;
+  readonly file: string;
+  readonly src: string;
+  readonly label: string;
+  readonly description: string;
+  readonly width: number;
+  readonly height: number;
+  readonly autoTune: AutoTuneResult;
+  readonly recommendedParams: AutoRecommendedStyleParams;
+  readonly overrides?: Partial<AutoRecommendedStyleParams> & {
+    readonly autoTune?: Partial<AutoTuneResult>;
+  };
+}
+
+const MANIFEST_SAMPLES = (samplesManifest as { samples?: Record<string, ManifestSampleRecord> })
+  .samples ?? {};
+
+function buildManifestImageAssets(): readonly CuratedSampleAsset[] {
+  const orderedIds = [
+    'odissi-trio',
+    'classical-gaze',
+    'bharatanatyam-offering',
+    'natya-portrait',
+    'hasta-mudra-silver',
+    'hasta-mudra-sketch',
+    'cosmic-bloom',
+    'golden-lotus',
+    'luminous-butterfly',
+    'prism-flower',
+  ];
+  const extras = Object.keys(MANIFEST_SAMPLES).filter((id) => !orderedIds.includes(id)).sort();
+  return [...orderedIds, ...extras]
+    .map((id) => MANIFEST_SAMPLES[id])
+    .filter((entry): entry is ManifestSampleRecord => Boolean(entry))
+    .map((entry) => {
+      const ov = entry.overrides ?? {};
+      const mergedTune: AutoTuneResult = {
+        ...entry.autoTune,
+        ...(ov.autoTune ?? {}),
+      };
+      const mergedParams: AutoRecommendedStyleParams = {
+        ...entry.recommendedParams,
+        ...(ov.ramp !== undefined ? { ramp: ov.ramp } : {}),
+        ...(ov.contrast !== undefined ? { contrast: ov.contrast } : {}),
+        ...(ov.gamma !== undefined ? { gamma: ov.gamma } : {}),
+        ...(ov.edgeBoost !== undefined ? { edgeBoost: ov.edgeBoost } : {}),
+        ...(ov.invert !== undefined ? { invert: ov.invert } : {}),
+        ...(ov.bgKey !== undefined ? { bgKey: ov.bgKey } : {}),
+      };
+      return {
+        id: entry.id,
+        label: entry.label,
+        category: 'image' as const,
+        src: entry.src,
+        description: entry.description,
+        autoTune: mergedTune,
+        recommendedParams: mergedParams,
+      };
+    });
 }
 
 export const DOT_MATRIX_HORSE_PRESET = {
@@ -37,49 +105,8 @@ export const DOT_MATRIX_HORSE_PRESET = {
 } as const;
 
 export const CURATED_SAMPLE_ASSETS: readonly CuratedSampleAsset[] = [
-  // Curated Monochrome Classical Dance Images
-  {
-    id: 'odissi-trio',
-    label: 'Odissi Trio',
-    category: 'image',
-    src: '/samples/odissi-trio.jpg',
-    description: 'Three classical Odissi dancers in dramatic chiaroscuro pose.',
-  },
-  {
-    id: 'classical-gaze',
-    label: 'Classical Gaze',
-    category: 'image',
-    src: '/samples/classical-gaze.jpg',
-    description: 'Close-up classical dancer framing eyes with ornate silver bangles and rings.',
-  },
-  {
-    id: 'bharatanatyam-offering',
-    label: 'Bharatanatyam Offering',
-    category: 'image',
-    src: '/samples/bharatanatyam-offering.jpg',
-    description: 'Side-profile Bharatanatyam dancer in low-key spotlight with extended hands.',
-  },
-  {
-    id: 'natya-portrait',
-    label: 'Natya Portrait',
-    category: 'image',
-    src: '/samples/natya-portrait.jpg',
-    description: 'Centered low-key studio portrait of classical dancer in traditional jewelry.',
-  },
-  {
-    id: 'hasta-mudra-silver',
-    label: 'Hasta Mudra (Silver)',
-    category: 'image',
-    src: '/samples/hasta-mudra-silver.jpg',
-    description: 'High-contrast silver-bangled classical dance hand mudras on pure black.',
-  },
-  {
-    id: 'hasta-mudra-sketch',
-    label: 'Hasta Mudra (Sketch)',
-    category: 'image',
-    src: '/samples/hasta-mudra-sketch.jpg',
-    description: 'Charcoal-textured classical dance hand mudras on pure black.',
-  },
+  // Curated Sample Images (Tuned via public/samples/manifest.json)
+  ...buildManifestImageAssets(),
 
   // Poster-Glyph 4:5 Motion Loops (Procedural Chiaroscuro Originals)
   {

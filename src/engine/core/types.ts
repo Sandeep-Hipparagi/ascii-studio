@@ -19,6 +19,9 @@ export type AtlasFilterMode = 'linear' | 'nearest';
 export type DitherMode = 'none' | 'bayer4' | 'bayer8';
 export type ColorMode = 'source' | 'monochrome' | 'duotone';
 export type MediaFitMode = 'contain' | 'cover';
+import type { AutoTuneResult } from '../realtime/preprocessPipeline';
+import type { AutoRecommendedStyleParams } from '../realtime/autoTune';
+
 export type EngineSourceKind = 'media' | 'generative';
 
 export interface GlyphSlot {
@@ -158,4 +161,8 @@ export interface AsciiEngineSnapshot {
   readonly postFx: PostFxUniforms;
   readonly realtimeParams: Readonly<Record<string, number | string | boolean | readonly [number, number]>>;
   readonly generativeParams: Readonly<Record<string, number | string | boolean | readonly [number, number]>>;
+  readonly autoMode: boolean;
+  readonly autoStatus: 'auto' | 'custom';
+  readonly autoTune: AutoTuneResult | null;
+  readonly autoParams: AutoRecommendedStyleParams | null;
 }

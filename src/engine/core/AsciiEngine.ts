@@ -16,6 +16,8 @@ import type {
 import type { ReactionDiffusionWorkerBridge } from '../generative/ReactionDiffusionWorkerBridge';
 import { GLSL_PRELUDE } from '../glsl/prelude.glsl';
 import { MediaPipeline, DEFAULT_MEDIA_GRADING, quantizeAngleToGlyph } from '../realtime/MediaPipeline';
+import type { AutoRecommendedStyleParams } from '../realtime/autoTune';
+import type { AutoTuneResult } from '../realtime/preprocessPipeline';
 import { isLowPowerDevice } from './runtimeProfile';
 import { computeContainRect, computeMediaGridDims } from './gridSizing';
 import {
@@ -186,6 +188,14 @@ export class AsciiEngine {
     bloomThreshold: 0.55,
     backdropOpacity: 0,
   };
+  private autoMode = true;
+  private autoStatus: 'auto' | 'custom' = 'auto';
+  private autoTune: AutoTuneResult | null = null;
+  private autoParams: AutoRecommendedStyleParams | null = null;
+  private baseAutoTune: AutoTuneResult | null = null;
+  private baseAutoParams: AutoRecommendedStyleParams | null = null;
+  private applyingAutoTune = false;
+  private rerunAutoHandler: (() => void) | null = null;
 
   // Scheduling & Loop Decoupling
   private isPlaying = true;
@@ -329,6 +339,10 @@ export class AsciiEngine {
 
   public getAtlasMetrics(): GlyphAtlasMetrics {
     return this.atlas.getMetrics();
+  }
+
+  public getMediaVideoElement(): HTMLVideoElement | null {
+    return this.media.getVideoElement();
   }
 
   /**
@@ -534,6 +548,9 @@ export class AsciiEngine {
   public updateUniform(id: string, value: UniformValue): void {
     if (this.sourceKind === 'media' && this.activeRealtimePlugin) {
       this.realtimeParams = { ...this.realtimeParams, [id]: value };
+      if (!this.applyingAutoTune && this.autoTune) {
+        this.autoStatus = 'custom';
+      }
       if (id === 'cellSize' && typeof value === 'number') {
         this.atlas.updateTypography(value, this.dpr);
         this.cachedRealtimeSample = null;
@@ -549,6 +566,110 @@ export class AsciiEngine {
       return;
     }
     this.setGenerativeParam(id, value);
+  }
+
+  public setRerunAutoHandler(handler: (() => void) | null): void {
+    this.rerunAutoHandler = handler;
+  }
+
+  public applyAutoTuneReport(
+    report: {
+      readonly tune: AutoTuneResult;
+      readonly params: AutoRecommendedStyleParams;
+    },
+    options: { readonly preserveMode?: boolean; readonly isLiveUpdate?: boolean } = {}
+  ): void {
+    this.baseAutoTune = report.tune;
+    this.baseAutoParams = report.params;
+    if (!options.preserveMode) {
+      this.autoMode = true;
+      this.autoStatus = 'auto';
+    }
+    if (!this.autoMode) {
+      this.scheduleUiNotify();
+      return;
+    }
+
+    this.autoTune = report.tune;
+    this.autoParams = report.params;
+    this.applyingAutoTune = true;
+    try {
+      if (this.activeRealtimePlugin && this.activeRealtimePlugin.id !== 'poster-glyph') {
+        const nextParams: Record<string, UniformValue> = { ...this.realtimeParams };
+        if ('rampPreset' in nextParams) {
+          nextParams.rampPreset = report.params.ramp;
+        }
+        if ('contrast' in nextParams) {
+          nextParams.contrast = report.params.contrast;
+        }
+        if ('invert' in nextParams && !options.isLiveUpdate) {
+          nextParams.invert = report.params.invert;
+        }
+        this.realtimeParams = nextParams;
+        this.setRamp(report.params.ramp, false);
+      }
+      this.media.markDirty();
+      this.markDirty();
+      this.scheduleUiNotify();
+    } finally {
+      this.applyingAutoTune = false;
+    }
+  }
+
+  public clearAutoTuneReport(): void {
+    this.autoTune = null;
+    this.autoParams = null;
+    this.baseAutoTune = null;
+    this.baseAutoParams = null;
+    this.media.markDirty();
+    this.markDirty();
+    this.scheduleUiNotify();
+  }
+
+  public setAutoMode(enabled: boolean): void {
+    this.autoMode = enabled;
+    this.autoStatus = enabled ? 'auto' : 'custom';
+    if (enabled && this.baseAutoTune && this.baseAutoParams) {
+      this.applyAutoTuneReport({ tune: this.baseAutoTune, params: this.baseAutoParams });
+      return;
+    }
+    this.media.markDirty();
+    this.markDirty();
+    this.scheduleUiNotify();
+  }
+
+  public setAutoTuneOverride(partial: Partial<AutoTuneResult>): void {
+    const fallback: AutoTuneResult = this.autoTune ?? {
+      denoise: 'none',
+      deblock: false,
+      levels: { enabled: true, lo: 0, hi: 1 },
+      clahe: false,
+      gamma: 1,
+      sharpen: true,
+      sharpenAmount: 0.6,
+      equalise: true,
+      equaliseStrength: 0.6,
+    };
+    this.autoTune = {
+      ...fallback,
+      ...partial,
+      levels: partial.levels ? { ...fallback.levels, ...partial.levels } : fallback.levels,
+    };
+    this.autoMode = true;
+    this.autoStatus = 'custom';
+    this.media.markDirty();
+    this.markDirty();
+    this.scheduleUiNotify();
+  }
+
+  public rerunAutoTune(): void {
+    this.autoMode = true;
+    this.autoStatus = 'auto';
+    if (this.rerunAutoHandler) {
+      this.rerunAutoHandler();
+    } else if (this.baseAutoTune && this.baseAutoParams) {
+      this.applyAutoTuneReport({ tune: this.baseAutoTune, params: this.baseAutoParams });
+    }
   }
 
   public replayReveal(): void {
@@ -695,6 +816,9 @@ export class AsciiEngine {
 
   public setFontSize(fontSizeCssPx: number): void {
     if (this.atlas.updateTypography(fontSizeCssPx, this.dpr)) {
+      if (!this.applyingAutoTune && this.autoTune) {
+        this.autoStatus = 'custom';
+      }
       this.syncFittedCanvasSize();
       this.media.markDirty();
       this.markDirty();
@@ -735,12 +859,18 @@ export class AsciiEngine {
           : resolved;
     this.rampChars = Array.from(this.rampString);
     this.atlas.ensureGlyphs(this.rampString);
+    if (!this.applyingAutoTune && this.autoTune) {
+      this.autoStatus = 'custom';
+    }
     this.markDirty();
     this.scheduleUiNotify();
   }
 
   public setGrading(partial: Partial<MediaGradingParams>): void {
     this.grading = { ...this.grading, ...partial };
+    if (!this.applyingAutoTune && this.autoTune) {
+      this.autoStatus = 'custom';
+    }
     if (this.grading.brailleMode) {
       this.atlas.ensureBrailleRange();
     }
@@ -1088,17 +1218,52 @@ export class AsciiEngine {
       if (this.activeRealtimePlugin) {
         const subX = this.activeRealtimePlugin.subSampleFactor?.[0] ?? 1;
         const subY = this.activeRealtimePlugin.subSampleFactor?.[1] ?? 1;
-        let sample = this.media.sampleDownsampledRgba(
-          viewW,
-          viewH,
-          metrics,
-          this.grading.fitMode,
-          subX,
-          subY,
-          force,
-          cols,
-          rows
-        );
+        const usePreprocessed =
+          this.fitToMediaAspect &&
+          this.autoMode &&
+          this.autoTune !== null &&
+          this.activeRealtimePlugin.id !== 'poster-glyph';
+
+        let preprocessedLuma: Float32Array | undefined;
+        let sample: {
+          cols: number;
+          rows: number;
+          sampleW: number;
+          sampleH: number;
+          rgba: Uint8ClampedArray;
+        } | null = null;
+
+        if (usePreprocessed && this.autoTune) {
+          const pre = this.media.samplePreprocessedFrame(
+            viewW,
+            viewH,
+            cols,
+            rows,
+            this.grading.fitMode,
+            metrics.fontSizeCssPx,
+            this.autoTune,
+            false,
+            subX,
+            subY,
+            force
+          );
+          if (pre) {
+            sample = pre;
+            preprocessedLuma = pre.cellLuma;
+          }
+        } else {
+          sample = this.media.sampleDownsampledRgba(
+            viewW,
+            viewH,
+            metrics,
+            this.grading.fitMode,
+            subX,
+            subY,
+            force,
+            cols,
+            rows
+          );
+        }
 
         const isPoster = this.activeRealtimePlugin.id === 'poster-glyph';
         if (sample && isPoster) {
@@ -1166,6 +1331,9 @@ export class AsciiEngine {
           reducedMotion: this.reducedMotion,
           stateMap: this.pluginStateMap,
           calibratedRamp,
+          preprocessedLuma,
+          edgeBoost: usePreprocessed ? this.autoParams?.edgeBoost : undefined,
+          bgKey: usePreprocessed ? this.autoParams?.bgKey : undefined,
         });
       } else {
         cellField = this.media.processFrame(
@@ -2168,6 +2336,10 @@ void main() {
       postFx: this.postFx,
       realtimeParams: this.realtimeParams,
       generativeParams: this.generativeParams,
+      autoMode: this.autoMode,
+      autoStatus: this.autoStatus,
+      autoTune: this.autoTune,
+      autoParams: this.autoParams,
     };
   }
 }

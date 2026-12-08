@@ -507,7 +507,7 @@ describe('Curated Sample Assets & Real-Time Style Mappings', () => {
     const videos = CURATED_SAMPLE_ASSETS.filter((a) => a.category === 'video');
     const procedural = CURATED_SAMPLE_ASSETS.filter((a) => a.category === 'procedural');
 
-    expect(images).toHaveLength(6);
+    expect(images).toHaveLength(10);
     expect(videos).toHaveLength(6);
     expect(procedural).toHaveLength(3);
 

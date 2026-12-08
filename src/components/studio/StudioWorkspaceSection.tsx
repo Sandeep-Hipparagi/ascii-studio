@@ -59,6 +59,9 @@ export function StudioWorkspaceSection({
     setPalette,
     setPostFx,
     setFilterMode,
+    setAutoMode,
+    setAutoTuneOverride,
+    rerunAutoTune,
     togglePlay,
     resetSimulation,
     resetStyle,
@@ -243,6 +246,9 @@ export function StudioWorkspaceSection({
               onSetGrading={setGrading}
               onSetPalette={setPalette}
               onSetPostFx={setPostFx}
+              onSetAutoMode={setAutoMode}
+              onSetAutoTuneOverride={setAutoTuneOverride}
+              onRerunAutoTune={rerunAutoTune}
             />
           </div>
         </div>

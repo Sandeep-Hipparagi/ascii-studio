@@ -168,6 +168,12 @@ export interface RealtimeProcessorInput {
   readonly stateMap?: Map<string, unknown>;
   /** Ink-coverage calibrated ramp string measured by the active GlyphAtlas. */
   readonly calibratedRamp?: string;
+  /** Optional pre-processed normalized [0, 1] luma buffer from preprocessPipeline. */
+  readonly preprocessedLuma?: Float32Array;
+  /** Optional edge boost weight [0..1] recommended by Auto-Tune. */
+  readonly edgeBoost?: number;
+  /** Optional background key cutoff [0..1] for silhouette-like images. */
+  readonly bgKey?: number;
 }
 
 export interface RealtimeStyleOutput extends CellFieldOutput {

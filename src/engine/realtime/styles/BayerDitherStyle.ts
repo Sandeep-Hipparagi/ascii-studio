@@ -10,6 +10,7 @@ import {
   BAYER_MATRIX_8,
   REALTIME_RAMP_PRESETS,
   RealtimeBufferPool,
+  applyPreprocessedLumaAndRgbInto,
   clamp01,
   extractGradedLuminanceFieldInto,
   gradeSourceRgbaInto,
@@ -109,7 +110,7 @@ export const BayerDitherStyle: RealtimeStylePlugin = {
     },
   ] as const,
 
-  process({ cols, rows, rgba, params }) {
+  process({ cols, rows, rgba, params, preprocessedLuma, bgKey }) {
     const cellCount = cols * rows;
     const matrixKey = readStringParam(params, 'matrixSize', '8x8');
     const matrix = matrixKey === '4x4' ? BAYER_MATRIX_4 : BAYER_MATRIX_8;
@@ -128,18 +129,29 @@ export const BayerDitherStyle: RealtimeStylePlugin = {
     const invert = readBooleanParam(params, 'invert', false);
 
     const { luma, gradedRgb: rgb, field, glyphs } = bayerPool.acquire(cols, rows, cellCount);
-    extractGradedLuminanceFieldInto(
-      rgba,
-      cellCount,
-      {
-        brightness: 0,
-        contrast,
-        gamma: 1.0,
-        invert,
-      },
-      luma
-    );
-    gradeSourceRgbaInto(rgba, cellCount, 0, contrast, invert, rgb);
+    if (preprocessedLuma && preprocessedLuma.length >= cellCount) {
+      applyPreprocessedLumaAndRgbInto(
+        preprocessedLuma,
+        rgba,
+        cellCount,
+        { contrast, invert, bgKey },
+        luma,
+        rgb
+      );
+    } else {
+      extractGradedLuminanceFieldInto(
+        rgba,
+        cellCount,
+        {
+          brightness: 0,
+          contrast,
+          gamma: 1.0,
+          invert,
+        },
+        luma
+      );
+      gradeSourceRgbaInto(rgba, cellCount, 0, contrast, invert, rgb);
+    }
     const ramp = bayerPool.getRampChars(REALTIME_RAMP_PRESETS.blocks);
 
     for (let r = 0; r < rows; r += 1) {

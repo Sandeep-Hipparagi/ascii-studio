@@ -14,6 +14,11 @@ import type {
   MediaGradingParams,
   MediaInput,
 } from '../core/types';
+import {
+  resampleRgbaAreaAverage,
+  runPreprocessPipeline,
+  type AutoTuneResult,
+} from './preprocessPipeline';
 
 // --- Precomputed Lookup Tables (Zero Per-Pixel Allocations) ---
 
@@ -211,6 +216,23 @@ export class MediaPipeline {
 
   private readonly staging: { canvas: StagingCanvas; ctx: StagingCtx };
   private readonly backdropStaging: { canvas: StagingCanvas; ctx: StagingCtx };
+  private readonly workStaging: { canvas: StagingCanvas; ctx: StagingCtx };
+  private cachedWorkSource: {
+    readonly width: number;
+    readonly height: number;
+    readonly fitMode: MediaFitMode;
+    readonly viewportAspect: number;
+    readonly rgba: Uint8ClampedArray;
+  } | null = null;
+  private cachedPreprocessed: {
+    readonly cacheKey: string;
+    readonly cols: number;
+    readonly rows: number;
+    readonly sampleW: number;
+    readonly sampleH: number;
+    readonly rgba: Uint8ClampedArray;
+    readonly cellLuma: Float32Array;
+  } | null = null;
   private fieldBuffer = new Float32Array(0);
   private lumaGridBuffer = new Float32Array(0);
   private edgeMagBuffer = new Float32Array(0);
@@ -221,6 +243,7 @@ export class MediaPipeline {
   public constructor() {
     this.staging = createStagingSurface(64, 64);
     this.backdropStaging = createStagingSurface(96, 72);
+    this.workStaging = createStagingSurface(256, 256);
   }
 
   public setInput(input: MediaInput | null): void {
@@ -237,6 +260,8 @@ export class MediaPipeline {
     this.lastProcessedVideoFrame = -1;
     this.lastVideoTime = -1;
     this.staticDirty = input !== null;
+    this.cachedWorkSource = null;
+    this.cachedPreprocessed = null;
 
     if (!input) return;
 
@@ -350,6 +375,142 @@ export class MediaPipeline {
 
   public markDirty(): void {
     this.staticDirty = true;
+    this.cachedPreprocessed = null;
+  }
+
+  /**
+   * Samples the active source onto a bounded working raster (`<= 512px` static,
+   * `<= 320px` video/webcam) and executes the ordered Float32 pre-processing
+   * pipeline + area-average resampling into `(cols * subX, rows * subY)`.
+   */
+  public samplePreprocessedFrame(
+    viewportW: number,
+    viewportH: number,
+    cols: number,
+    rows: number,
+    fitMode: MediaFitMode,
+    cellSizePx: number,
+    tune: AutoTuneResult,
+    invert = false,
+    subX = 1,
+    subY = 1,
+    force = false
+  ): {
+    cols: number;
+    rows: number;
+    sampleW: number;
+    sampleH: number;
+    rgba: Uint8ClampedArray;
+    cellLuma: Float32Array;
+  } | null {
+    if (!this.source) return null;
+
+    const v = this.activeVideoEl;
+    if (v) {
+      if (v.readyState < 2) return null;
+      if (!force && !this.hasNewFrame()) return null;
+      this.lastProcessedVideoFrame = this.videoFrameCounter;
+      this.lastVideoTime = v.currentTime;
+    } else if (!force && !this.staticDirty && this.cachedPreprocessed) {
+      if (
+        this.cachedPreprocessed.cols === cols &&
+        this.cachedPreprocessed.rows === rows &&
+        this.cachedPreprocessed.sampleW === cols * Math.max(1, subX) &&
+        this.cachedPreprocessed.sampleH === rows * Math.max(1, subY)
+      ) {
+        return this.cachedPreprocessed;
+      }
+    }
+
+    this.staticDirty = false;
+    const sampleW = cols * Math.max(1, subX);
+    const sampleH = rows * Math.max(1, subY);
+
+    const drawable = this.resolveDrawable();
+    if (!drawable) return null;
+
+    const { srcW, srcH } = this.getDrawableDimensions(drawable);
+    if (srcW <= 0 || srcH <= 0) return null;
+
+    const maxWorkDim = v ? 320 : 512;
+    const vpAspect = Number((viewportW / Math.max(1, viewportH)).toFixed(3));
+    const maxSampleNeed = Math.max(sampleW * 2, sampleH * 2, 256);
+    const desiredLong = Math.min(Math.max(srcW, srcH), Math.min(maxWorkDim, maxSampleNeed));
+    const fittedScale =
+      fitMode === 'cover'
+        ? Math.max(viewportW / srcW, viewportH / srcH)
+        : Math.min(viewportW / srcW, viewportH / srcH);
+    const fitAspect =
+      fitMode === 'cover'
+        ? viewportW / Math.max(1, viewportH)
+        : (srcW * fittedScale) / Math.max(1, srcH * fittedScale);
+
+    const workW = fitAspect >= 1
+      ? Math.max(16, Math.round(desiredLong))
+      : Math.max(16, Math.round(desiredLong * fitAspect));
+    const workH = fitAspect >= 1
+      ? Math.max(16, Math.round(desiredLong / Math.max(1e-4, fitAspect)))
+      : Math.max(16, Math.round(desiredLong));
+
+    const tuneKey = `${workW}x${workH}|${cols}x${rows}|${sampleW}x${sampleH}|${cellSizePx.toFixed(1)}|${fitMode}|${invert ? 1 : 0}|${JSON.stringify(tune)}`;
+    if (!v && this.cachedPreprocessed && this.cachedPreprocessed.cacheKey === tuneKey) {
+      return this.cachedPreprocessed;
+    }
+
+    let workRgba: Uint8ClampedArray;
+    if (
+      !v &&
+      this.cachedWorkSource &&
+      this.cachedWorkSource.width === workW &&
+      this.cachedWorkSource.height === workH &&
+      this.cachedWorkSource.fitMode === fitMode &&
+      Math.abs(this.cachedWorkSource.viewportAspect - vpAspect) < 0.01
+    ) {
+      workRgba = this.cachedWorkSource.rgba;
+    } else {
+      if (this.workStaging.canvas.width !== workW || this.workStaging.canvas.height !== workH) {
+        this.workStaging.canvas.width = workW;
+        this.workStaging.canvas.height = workH;
+      }
+      const wCtx = this.workStaging.ctx;
+      wCtx.clearRect(0, 0, workW, workH);
+      wCtx.imageSmoothingEnabled = true;
+      wCtx.imageSmoothingQuality = 'high';
+      this.drawFittedSource(wCtx, drawable, srcW, srcH, viewportW, viewportH, workW, workH, fitMode);
+      workRgba = wCtx.getImageData(0, 0, workW, workH).data;
+      if (!v) {
+        this.cachedWorkSource = {
+          width: workW,
+          height: workH,
+          fitMode,
+          viewportAspect: vpAspect,
+          rgba: new Uint8ClampedArray(workRgba),
+        };
+      }
+    }
+
+    const out = runPreprocessPipeline(workRgba, workW, workH, {
+      cols: sampleW,
+      rows: sampleH,
+      cellSizePx,
+      tune,
+      invert,
+    });
+    const areaRgba = resampleRgbaAreaAverage(workRgba, workW, workH, sampleW, sampleH);
+
+    const result = {
+      cacheKey: tuneKey,
+      cols,
+      rows,
+      sampleW,
+      sampleH,
+      rgba: areaRgba,
+      cellLuma: out.cellLuma,
+    };
+    if (!v) {
+      this.cachedPreprocessed = result;
+    }
+    return result;
   }
 
   /**

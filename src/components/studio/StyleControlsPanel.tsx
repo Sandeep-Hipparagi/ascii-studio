@@ -26,6 +26,7 @@ import type {
   PaletteConfig,
   PostFxUniforms,
 } from '../../engine/core/types';
+import type { AutoTuneResult, DenoiseMode } from '../../engine/realtime/preprocessPipeline';
 import {
   CURATED_POSTER_PRESETS,
   buildShareableStudioUrl,
@@ -57,6 +58,9 @@ export interface StyleControlsPanelProps {
   readonly onSetGrading: (partial: Partial<MediaGradingParams>) => void;
   readonly onSetPalette: (partial: Partial<PaletteConfig>) => void;
   readonly onSetPostFx: (partial: Partial<PostFxUniforms>) => void;
+  readonly onSetAutoMode?: (enabled: boolean) => void;
+  readonly onSetAutoTuneOverride?: (partial: Partial<AutoTuneResult>) => void;
+  readonly onRerunAutoTune?: () => void;
 }
 
 type AccordionSectionId =
@@ -132,6 +136,9 @@ export function StyleControlsPanel({
   onSetGrading,
   onSetPalette,
   onSetPostFx,
+  onSetAutoMode,
+  onSetAutoTuneOverride,
+  onRerunAutoTune,
 }: StyleControlsPanelProps) {
   const [customRampDraft, setCustomRampDraft] = useState<string>(snapshot.ramp);
   const [savedPresets, setSavedPresets] = useState<NamedStudioPreset[]>([]);
@@ -247,6 +254,169 @@ export function StyleControlsPanel({
       className="flex h-full w-full flex-col bg-[var(--bg-panel)] text-[var(--text-primary)] select-none"
     >
       <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+        {/* Top Auto-Tune Panel (Active on Photos, Uploads, and Webcam Frames) */}
+        {snapshot.sourceKind === 'media' && (
+          <section
+            data-auto-tune-panel="true"
+            aria-label="Auto tone and signal pre-processing"
+            className="bg-zinc-950/60 px-3.5 py-3 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={snapshot.autoMode}
+                  onClick={() => onSetAutoMode?.(!snapshot.autoMode)}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
+                    snapshot.autoMode && snapshot.autoStatus === 'auto'
+                      ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200'
+                      : snapshot.autoMode
+                        ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                        : 'border-[var(--border-default)] bg-[var(--bg-card)] text-zinc-400'
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>Auto</span>
+                  <span className="rounded bg-black/40 px-1 py-0.5 font-mono text-[9px] uppercase">
+                    {snapshot.autoMode && snapshot.autoStatus === 'auto' ? 'Auto' : 'Custom'}
+                  </span>
+                </button>
+              </div>
+
+              {onRerunAutoTune && (
+                <button
+                  type="button"
+                  onClick={onRerunAutoTune}
+                  className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-emerald-500/50 hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Re-run auto</span>
+                </button>
+              )}
+            </div>
+
+            {snapshot.autoTune && (
+              <div className="space-y-2 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[10px] text-zinc-400 tabular-nums">
+                  <span>
+                    lvl {snapshot.autoTune.levels.lo.toFixed(2)}..{snapshot.autoTune.levels.hi.toFixed(2)}
+                  </span>
+                  <span>
+                    γ {snapshot.autoTune.gamma.toFixed(2)} · sharp {snapshot.autoTune.sharpenAmount.toFixed(2)}
+                  </span>
+                </div>
+
+                {/* Denoise selector */}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-400">Denoise</span>
+                  <div className="inline-flex rounded border border-[var(--border-default)] bg-[var(--bg-card)] p-0.5">
+                    {(['none', 'gaussian', 'bilateral'] as const satisfies readonly DenoiseMode[]).map(
+                      (mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => onSetAutoTuneOverride?.({ denoise: mode })}
+                          className={`rounded px-1.5 py-0.5 text-[10px] capitalize transition ${
+                            snapshot.autoTune?.denoise === mode
+                              ? 'bg-emerald-500/20 text-emerald-200'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {mode}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                {/* Stage Toggles */}
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      {
+                        key: 'levels',
+                        label: 'Levels',
+                        active: snapshot.autoTune.levels.enabled,
+                        onToggle: () =>
+                          onSetAutoTuneOverride?.({
+                            levels: {
+                              ...snapshot.autoTune!.levels,
+                              enabled: !snapshot.autoTune!.levels.enabled,
+                            },
+                          }),
+                      },
+                      {
+                        key: 'clahe',
+                        label: 'CLAHE',
+                        active: snapshot.autoTune.clahe,
+                        onToggle: () =>
+                          onSetAutoTuneOverride?.({ clahe: !snapshot.autoTune!.clahe }),
+                      },
+                      {
+                        key: 'sharpen',
+                        label: 'Sharpen',
+                        active: snapshot.autoTune.sharpen,
+                        onToggle: () =>
+                          onSetAutoTuneOverride?.({ sharpen: !snapshot.autoTune!.sharpen }),
+                      },
+                      {
+                        key: 'equalise',
+                        label: 'Equalise',
+                        active: snapshot.autoTune.equalise,
+                        onToggle: () =>
+                          onSetAutoTuneOverride?.({ equalise: !snapshot.autoTune!.equalise }),
+                      },
+                      {
+                        key: 'deblock',
+                        label: 'Deblock',
+                        active: snapshot.autoTune.deblock,
+                        onToggle: () =>
+                          onSetAutoTuneOverride?.({ deblock: !snapshot.autoTune!.deblock }),
+                      },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      aria-pressed={item.active}
+                      onClick={item.onToggle}
+                      className={`rounded border px-1.5 py-1 text-[10px] font-medium transition ${
+                        item.active
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                          : 'border-[var(--border-default)] bg-[var(--bg-card)] text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Gamma Override */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                    <span>Auto Gamma</span>
+                    <span className="font-mono text-emerald-300 tabular-nums">
+                      {snapshot.autoTune.gamma.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.6}
+                    max={1.6}
+                    step={0.02}
+                    value={snapshot.autoTune.gamma}
+                    onChange={(e) =>
+                      onSetAutoTuneOverride?.({ gamma: parseFloat(e.target.value) })
+                    }
+                    className="w-full cursor-pointer accent-emerald-400"
+                  />
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* Accordion 1: Style & Preset */}
         <AccordionSection
           id="style"

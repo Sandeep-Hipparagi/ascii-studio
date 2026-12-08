@@ -295,6 +295,70 @@ export function gradeSourceRgba(
   );
 }
 
+/**
+ * Transfers pre-processed Float32 luminance onto `outLuma` and normalizes
+ * foreground ink brightness in `outRgb` while preserving source hue/chroma so
+ * glyph coverage conveys shading linearly without crushing dark tints to #000.
+ */
+export function applyPreprocessedLumaAndRgbInto(
+  preprocessedLuma: Float32Array,
+  rgba: Uint8ClampedArray,
+  pixelCount: number,
+  options: {
+    readonly contrast: number;
+    readonly invert: boolean;
+    readonly bgKey?: number;
+  },
+  outLuma: Float32Array,
+  outRgb: Uint8ClampedArray
+): void {
+  const contrastFactor = computeContrastFactor(options.contrast);
+  const bgKey = options.bgKey ?? 0;
+
+  for (let i = 0; i < pixelCount; i += 1) {
+    let y = clamp01(preprocessedLuma[i] ?? 0);
+    if (Math.abs(options.contrast) > 1e-4) {
+      y = clamp01((y - 0.5) * contrastFactor + 0.5);
+    }
+    if (options.invert) {
+      y = 1 - y;
+    }
+    if (bgKey > 0 && y < bgKey) {
+      y = 0;
+    }
+    outLuma[i] = y;
+
+    const p4 = i * 4;
+    let rIn = rgba[p4] ?? 0;
+    let gIn = rgba[p4 + 1] ?? 0;
+    let bIn = rgba[p4 + 2] ?? 0;
+    if (options.invert) {
+      rIn = 255 - rIn;
+      gIn = 255 - gIn;
+      bIn = 255 - bIn;
+    }
+
+    const fgFloor = y <= 0.005 ? 0 : 0.72 + 0.28 * y;
+    const maxC = Math.max(rIn, gIn, bIn);
+    if (fgFloor <= 0) {
+      outRgb[p4] = 0;
+      outRgb[p4 + 1] = 0;
+      outRgb[p4 + 2] = 0;
+    } else if (maxC <= 8) {
+      const byte = Math.round(fgFloor * 255);
+      outRgb[p4] = byte;
+      outRgb[p4 + 1] = byte;
+      outRgb[p4 + 2] = byte;
+    } else {
+      const scale = (fgFloor * 255) / maxC;
+      outRgb[p4] = Math.min(255, Math.round(rIn * scale));
+      outRgb[p4 + 1] = Math.min(255, Math.round(gIn * scale));
+      outRgb[p4 + 2] = Math.min(255, Math.round(bIn * scale));
+    }
+    outRgb[p4 + 3] = rgba[p4 + 3] ?? 255;
+  }
+}
+
 function percentileBin(hist: Uint32Array, total: number, pct: number): number {
   const target = total * clamp01(pct);
   let sum = 0;

@@ -1,0 +1,510 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-08T05:59:39.746Z",
+  "samples": {
+    "bharatanatyam-offering": {
+      "id": "bharatanatyam-offering",
+      "file": "bharatanatyam-offering.jpg",
+      "src": "/samples/bharatanatyam-offering.jpg",
+      "label": "Bharatanatyam Offering",
+      "description": "Side-profile Bharatanatyam dancer in low-key spotlight with extended hands.",
+      "width": 540,
+      "height": 360,
+      "metrics": {
+        "width": 256,
+        "height": 171,
+        "mean": 0.066,
+        "std": 0.1661,
+        "p1": 0,
+        "p5": 0,
+        "p50": 0,
+        "p95": 0.4858,
+        "p99": 0.7761,
+        "pctDark": 81.6,
+        "pctBright": 0.08,
+        "laplacianVariance": 0.002459,
+        "highFreqRms": 0.03268,
+        "blockinessScore": 0.0037,
+        "isSilhouetteLike": true,
+        "isWhiteBackground": false
+      },
+      "autoTune": {
+        "denoise": "bilateral",
+        "deblock": false,
+        "levels": {
+          "enabled": true,
+          "lo": 0,
+          "hi": 0.7761
+        },
+        "clahe": true,
+        "gamma": 0.687,
+        "sharpen": true,
+        "sharpenAmount": 0.42,
+        "equalise": true,
+        "equaliseStrength": 0.6
+      },
+      "recommendedParams": {
+        "ramp": "detailed",
+        "contrast": 0.08,
+        "gamma": 0.687,
+        "edgeBoost": 0.12,
+        "invert": false,
+        "bgKey": 0.05
+      },
+      "overrides": {}
+    },
+    "classical-gaze": {
+      "id": "classical-gaze",
+      "file": "classical-gaze.jpg",
+      "src": "/samples/classical-gaze.jpg",
+      "label": "Classical Gaze",
+      "description": "Close-up classical dancer framing eyes with ornate silver bangles and rings.",
+      "width": 736,
+      "height": 491,
+      "metrics": {
+        "width": 256,
+        "height": 171,
+        "mean": 0.4342,
+        "std": 0.212,
+        "p1": 0.0665,
+        "p5": 0.0978,
+        "p50": 0.4585,
+        "p95": 0.7292,
+        "p99": 0.8358,
+        "pctDark": 0.13,
+        "pctBright": 0,
+        "laplacianVariance": 0.003169,
+        "highFreqRms": 0.04152,
+        "blockinessScore": 0.0149,
+        "isSilhouetteLike": false,
+        "isWhiteBackground": false
+      },
+      "autoTune": {
+        "denoise": "bilateral",
+        "deblock": false,
+        "levels": {
+          "enabled": true,
+          "lo": 0.0665,
+          "hi": 0.8358
+        },
+        "clahe": false,
+        "gamma": 1.246,
+        "sharpen": true,
+        "sharpenAmount": 0.42,
+        "equalise": true,
+        "equaliseStrength": 0.6
+      },
+      "recommendedParams": {
+        "ramp": "detailed",
+        "contrast": 0.08,
+        "gamma": 1.246,
+        "edgeBoost": 0.12,
+        "invert": false
+      },
+      "overrides": {}
+    },
+    "cosmic-bloom": {
+      "id": "cosmic-bloom",
+      "file": "cosmic-bloom.jpg",
+      "src": "/samples/cosmic-bloom.jpg",
+      "label": "Cosmic Bloom",
+      "description": "Luminous sapphire-cyan nebula flower study on pure black.",
+      "width": 736,
+      "height": 736,
+      "metrics": {
+        "width": 256,
+        "height": 256,
+        "mean": 0.179,
+        "std": 0.2409,
+        "p1": 0,
+        "p5": 0,
+        "p50": 0.0117,
+        "p95": 0.6755,
+        "p99": 0.827,
+        "pctDark": 57.67,
+        "pctBright": 0.06,
+        "laplacianVariance": 0.002125,
+        "highFreqRms": 0.03711,
+        "blockinessScore": 0.0182,
+        "isSilhouetteLike": false,
+        "isWhiteBackground": false
+      },
+      "autoTune": {
+        "denoise": "bilateral",
+        "deblock": false,
+        "levels": {
+          "enabled": true,
+          "lo": 0,
+          "hi": 0.827
+        },
+        "clahe": true,
+        "gamma": 0.6,
+        "sharpen": true,
+        "sharpenAmount": 0.42,
+        "equalise": true,
+        "equaliseStrength": 0.6
+      },
+      "recommendedParams": {
+        "ramp": "detailed",
+        "contrast": 0.08,
+        "gamma": 0.6,
+        "edgeBoost": 0.12,
+        "invert": false
+      },
+      "overrides": {}
+    },
+    "golden-lotus": {
+      "id": "golden-lotus",
+      "file": "golden-lotus.jpg",
+      "src": "/samples/golden-lotus.jpg",
+      "label": "Golden Lotus",
+      "description": "Golden illuminated lotus blossom emerging from dark chiaroscuro ground.",
+      "width": 736,
+      "height": 736,
+      "metrics": {
+        "width": 256,
+        "height": 256,
+        "mean": 0.1987,
+        "std": 0.2644,
+        "p1": 0.0068,
+        "p5": 0.0108,
+        "p50": 0.0596,
+        "p95": 0.8006,
+        "p99": 0.9169,
+        "pctDark": 47.29,
+        "pctBright": 0.52,
+        "laplacianVariance": 0.000551,
+        "highFreqRms": 0.01636,
+        "blockinessScore": 0.0434,
+        "isSilhouetteLike": false,
+        "isWhiteBackground": false
+      },
+      "autoTune": {
+        "denoise": "none",
+        "deblock": false,
+        "levels": {
+          "enabled": true,
+          "lo": 0.0068,
+          "hi": 0.9169
+        },
+        "clahe": true,
+        "gamma": 0.6,
+        "sharpen": true,
+        "sharpenAmount": 0.76,
+        "equalise": true,
+        "equaliseStrength": 0.6
+      },
+      "recommendedParams": {
+        "ramp": "detailed",
+        "contrast": 0.08,
+        "gamma": 0.6,
+        "edgeBoost": 0.22,
+        "invert": false
+      },
+      "overrides": {}
+    },
+    "hasta-mudra-silver": {
+      "id": "hasta-mudra-silver",
+      "file": "hasta-mudra-silver.jpg",
+      "src": "/samples/hasta-mudra-silver.jpg",
+      "label": "Hasta Mudra (Silver)",
+      "description": "High-contrast silver-bangled classical dance hand mudras on pure black.",
+      "width": 736,
+      "height": 734,
+      "metrics": {
+        "width": 256,
+        "height": 255,
+        "mean": 0.0742,
+        "std": 0.1758,
+        "p1": 0,
+        "p5": 0,
+        "p50": 0,
+        "p95": 0.5142,
+        "p99": 0.8035,
+        "pctDark": 79.39,
+        "pctBright": 0.04,
+        "laplacianVariance": 0.002174,
+        "highFreqRms": 0.03409,
+        "blockinessScore": 0.0092,
+        "isSilhouetteLike": true,
+        "isWhiteBackground": false
+      },
+      "autoTune": {
+        "denoise": "bilateral",
+        "deblock": false,
+        "levels": {
+          "enabled": true,
+          "lo": 0,
+          "hi": 0.8035
+        },
+        "clahe": true,
+        "gamma": 0.968,
+        "sharpen": true,
+        "sharpenAmount": 0.42,
+        "equalise": true,
+        "equaliseStrength": 0.6
+      },
+      "recommendedParams": {
+        "ramp": "detailed",
+        "contrast": 0.08,
+        "gamma": 0.968,
+        "edgeBoost": 0.12,
+        "invert": false,
+        "bgKey": 0.05
+      },
+      "overrides": {}
+    },
+    "hasta-mudra-sketch": {
+      "id": "hasta-mudra-sketch",
+      "file": "hasta-mudra-sketch.jpg",
+      "src": "/samples/hasta-mudra-sketch.jpg",
+      "label": "Hasta Mudra (Sketch)",
+      "description": "Charcoal-textured classical dance hand mudras on pure black.",
+      "width": 736,
+      "height": 736,
+      "metrics": {
+        "width": 256,
+        "height": 256,
+        "mean": 0.121,
+        "std": 0.1444,
+        "p1": 0.0469,
+        "p5": 0.0547,
+        "p50": 0.0704,
+        "p95": 0.4976,
+        "p99": 0.741,
+        "pctDark": 1.23,
+        "pctBright": 0,
+        "laplacianVariance": 0.001427,
+        "highFreqRms": 0.02881,
+        "blockinessScore": 0.024,
+        "isSilhouetteLike": false,
+        "isWhiteBackground": false
+      },
+      "autoTune": {
+        "denoise": "gaussian",
+        "deblock": false,
+        "levels": {
+          "enabled": true,
+          "lo": 0.0469,
+          "hi": 0.741
+        },
+        "clahe": true,
+        "gamma": 0.6,
+        "sharpen": true,
+        "sharpenAmount": 0.58,
+        "equalise": true,
+        "equaliseStrength": 0.6
+      },
+      "recommendedParams": {
+        "ramp": "detailed",
+        "contrast": 0.14,
+        "gamma": 0.6,
+        "edgeBoost": 0.22,
+        "invert": false
+      },
+      "overrides": {}
+    },
+    "luminous-butterfly": {
+      "id": "luminous-butterfly",
+      "file": "luminous-butterfly.jpg",
+      "src": "/samples/luminous-butterfly.jpg",
+      "label": "Luminous Butterfly",
+      "description": "Radiant silver-violet butterfly silhouette study on dark backdrop.",
+      "width": 736,
+      "height": 736,
+      "metrics": {
+        "width": 256,
+        "height": 256,
+        "mean": 0.0836,
+        "std": 0.1999,
+        "p1": 0,
+        "p5": 0,
+        "p50": 0,
+        "p95": 0.6012,
+        "p99": 0.8485,
+        "pctDark": 81.46,
+        "pctBright": 0.17,
+        "laplacianVariance": 0.001501,
+        "highFreqRms": 0.03008,
+        "blockinessScore": 0.0099,
+        "isSilhouetteLike": true,
+        "isWhiteBackground": false
+      },
+      "autoTune": {
+        "denoise": "gaussian",
+        "deblock": false,
+        "levels": {
+          "enabled": true,
+          "lo": 0,
+          "hi": 0.8485
+        },
+        "clahe": true,
+        "gamma": 1.188,
+        "sharpen": true,
+        "sharpenAmount": 0.58,
+        "equalise": true,
+        "equaliseStrength": 0.6
+      },
+      "recommendedParams": {
+        "ramp": "detailed",
+        "contrast": 0.08,
+        "gamma": 1.188,
+        "edgeBoost": 0.12,
+        "invert": false,
+        "bgKey": 0.05
+      },
+      "overrides": {}
+    },
+    "natya-portrait": {
+      "id": "natya-portrait",
+      "file": "natya-portrait.jpg",
+      "src": "/samples/natya-portrait.jpg",
+      "label": "Natya Portrait",
+      "description": "Centered low-key studio portrait of classical dancer in traditional jewelry.",
+      "width": 736,
+      "height": 491,
+      "metrics": {
+        "width": 256,
+        "height": 171,
+        "mean": 0.0363,
+        "std": 0.1308,
+        "p1": 0.0039,
+        "p5": 0.0039,
+        "p50": 0.0039,
+        "p95": 0.2434,
+        "p99": 0.7683,
+        "pctDark": 91.43,
+        "pctBright": 0.17,
+        "laplacianVariance": 0.001218,
+        "highFreqRms": 0.02244,
+        "blockinessScore": 0,
+        "isSilhouetteLike": true,
+        "isWhiteBackground": false
+      },
+      "autoTune": {
+        "denoise": "gaussian",
+        "deblock": false,
+        "levels": {
+          "enabled": true,
+          "lo": 0.0039,
+          "hi": 0.7683
+        },
+        "clahe": true,
+        "gamma": 0.888,
+        "sharpen": true,
+        "sharpenAmount": 0.58,
+        "equalise": true,
+        "equaliseStrength": 0.6
+      },
+      "recommendedParams": {
+        "ramp": "detailed",
+        "contrast": 0.14,
+        "gamma": 0.888,
+        "edgeBoost": 0.22,
+        "invert": false,
+        "bgKey": 0.05
+      },
+      "overrides": {}
+    },
+    "odissi-trio": {
+      "id": "odissi-trio",
+      "file": "odissi-trio.jpg",
+      "src": "/samples/odissi-trio.jpg",
+      "label": "Odissi Trio",
+      "description": "Classical Odissi dancers in dramatic chiaroscuro pose.",
+      "width": 450,
+      "height": 286,
+      "metrics": {
+        "width": 256,
+        "height": 163,
+        "mean": 0.1769,
+        "std": 0.1532,
+        "p1": 0,
+        "p5": 0,
+        "p50": 0.1642,
+        "p95": 0.4976,
+        "p99": 0.7097,
+        "pctDark": 22.66,
+        "pctBright": 0.08,
+        "laplacianVariance": 0.0027,
+        "highFreqRms": 0.03592,
+        "blockinessScore": 0.0244,
+        "isSilhouetteLike": false,
+        "isWhiteBackground": false
+      },
+      "autoTune": {
+        "denoise": "bilateral",
+        "deblock": false,
+        "levels": {
+          "enabled": true,
+          "lo": 0,
+          "hi": 0.7097
+        },
+        "clahe": true,
+        "gamma": 0.623,
+        "sharpen": true,
+        "sharpenAmount": 0.42,
+        "equalise": true,
+        "equaliseStrength": 0.6
+      },
+      "recommendedParams": {
+        "ramp": "detailed",
+        "contrast": 0.14,
+        "gamma": 0.623,
+        "edgeBoost": 0.22,
+        "invert": false
+      },
+      "overrides": {}
+    },
+    "prism-flower": {
+      "id": "prism-flower",
+      "file": "prism-flower.jpg",
+      "src": "/samples/prism-flower.jpg",
+      "label": "Prism Flower",
+      "description": "Iridescent violet-magenta translucent flower study on pure black.",
+      "width": 736,
+      "height": 736,
+      "metrics": {
+        "width": 256,
+        "height": 256,
+        "mean": 0.1786,
+        "std": 0.2292,
+        "p1": 0.002,
+        "p5": 0.002,
+        "p50": 0.0215,
+        "p95": 0.6149,
+        "p99": 0.7322,
+        "pctDark": 61.83,
+        "pctBright": 0.03,
+        "laplacianVariance": 0.000858,
+        "highFreqRms": 0.02108,
+        "blockinessScore": 0,
+        "isSilhouetteLike": false,
+        "isWhiteBackground": false
+      },
+      "autoTune": {
+        "denoise": "gaussian",
+        "deblock": false,
+        "levels": {
+          "enabled": true,
+          "lo": 0.002,
+          "hi": 0.7322
+        },
+        "clahe": true,
+        "gamma": 0.6,
+        "sharpen": true,
+        "sharpenAmount": 0.58,
+        "equalise": true,
+        "equaliseStrength": 0.6
+      },
+      "recommendedParams": {
+        "ramp": "detailed",
+        "contrast": 0.08,
+        "gamma": 0.6,
+        "edgeBoost": 0.22,
+        "invert": false
+      },
+      "overrides": {}
+    }
+  }
+}

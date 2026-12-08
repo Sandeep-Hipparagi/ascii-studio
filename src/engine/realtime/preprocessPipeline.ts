@@ -996,3 +996,97 @@ export function runPreprocessPipeline(
     srgbLuma: srgb,
   };
 }
+
+export interface AutoRecommendedStyleParams {
+  readonly ramp: 'classic' | 'detailed' | 'blocks';
+  readonly contrast: number;
+  readonly gamma: number;
+  readonly edgeBoost: number;
+  readonly invert: boolean;
+  readonly bgKey?: number;
+}
+
+export interface AutoTuneReport {
+  readonly metrics: LumaAnalysisMetrics;
+  readonly tune: AutoTuneResult;
+  readonly params: AutoRecommendedStyleParams;
+}
+
+export function buildAutoRecommendedParams(
+  metrics: LumaAnalysisMetrics,
+  tune: AutoTuneResult
+): AutoRecommendedStyleParams {
+  const contrast =
+    metrics.std < 0.16 ? 0.14 : metrics.std > 0.28 ? 0.04 : 0.08;
+  const edgeBoost =
+    metrics.std < 0.16 || metrics.laplacianVariance < 0.0012 ? 0.22 : 0.12;
+  const invert = metrics.isWhiteBackground;
+  const bgKey =
+    metrics.isSilhouetteLike && !metrics.isWhiteBackground ? 0.05 : undefined;
+
+  return {
+    ramp: 'detailed',
+    contrast,
+    gamma: tune.gamma,
+    edgeBoost,
+    invert,
+    ...(bgKey !== undefined ? { bgKey } : {}),
+  };
+}
+
+/**
+ * Pure synchronous Auto-Tune evaluation on an RGBA8 pixel buffer (auto-downscales
+ * to max 256px long edge before computing metrics and `AutoTuneResult`).
+ */
+export function computeAutoTuneFromRgba(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number
+): AutoTuneReport {
+  const maxDim = Math.max(width, height);
+  let targetW = Math.max(1, width);
+  let targetH = Math.max(1, height);
+  let workRgba = rgba;
+
+  if (maxDim > 256) {
+    const scale = 256 / maxDim;
+    targetW = Math.max(1, Math.round(width * scale));
+    targetH = Math.max(1, Math.round(height * scale));
+    workRgba = resampleRgbaAreaAverage(rgba, width, height, targetW, targetH);
+  }
+
+  const { srgb } = rgbaToLinearAndSrgbLuma(workRgba, targetW, targetH);
+  const { metrics, tune } = buildAutoTuneFromLuma(srgb, targetW, targetH);
+  const params = buildAutoRecommendedParams(metrics, tune);
+  return { metrics, tune, params };
+}
+
+/**
+ * Exponentially smooths webcam `AutoTuneReport` estimates so continuous frames
+ * adapt cleanly without luminance pumping.
+ */
+export function smoothAutoTuneEstimate(
+  prev: AutoTuneReport | null,
+  next: AutoTuneReport,
+  alpha = 0.35
+): AutoTuneReport {
+  if (!prev) return next;
+  const lerp = (a: number, b: number) => Number((a + (b - a) * alpha).toFixed(4));
+  const tune: AutoTuneResult = {
+    ...next.tune,
+    levels: {
+      enabled: next.tune.levels.enabled,
+      lo: lerp(prev.tune.levels.lo, next.tune.levels.lo),
+      hi: lerp(prev.tune.levels.hi, next.tune.levels.hi),
+    },
+    gamma: Number(lerp(prev.tune.gamma, next.tune.gamma).toFixed(3)),
+    sharpenAmount: Number(lerp(prev.tune.sharpenAmount, next.tune.sharpenAmount).toFixed(3)),
+  };
+  const params: AutoRecommendedStyleParams = {
+    ...next.params,
+    contrast: Number(lerp(prev.params.contrast, next.params.contrast).toFixed(3)),
+    gamma: tune.gamma,
+    edgeBoost: Number(lerp(prev.params.edgeBoost, next.params.edgeBoost).toFixed(3)),
+  };
+  return { metrics: next.metrics, tune, params };
+}

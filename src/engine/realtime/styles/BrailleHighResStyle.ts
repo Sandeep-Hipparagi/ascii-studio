@@ -9,6 +9,7 @@ import type { RealtimeStylePlugin } from '../../../registry/types';
 import {
   BAYER_MATRIX_4,
   RealtimeBufferPool,
+  applyPreprocessedLumaAndRgbInto,
   clamp01,
   extractGradedLuminanceFieldInto,
   gradeSourceRgbaInto,
@@ -86,7 +87,7 @@ export const BrailleHighResStyle: RealtimeStylePlugin = {
     },
   ] as const,
 
-  process({ cols, rows, rgba, subSampleWidth, subSampleHeight, params }) {
+  process({ cols, rows, rgba, subSampleWidth, subSampleHeight, params, preprocessedLuma, bgKey }) {
     const expectedSubW = cols * 2;
     const expectedSubH = rows * 4;
     const isSubSampled =
@@ -107,18 +108,29 @@ export const BrailleHighResStyle: RealtimeStylePlugin = {
     const { luma, gradedRgb: gradedSrcRgb, field, cellRgb, brailleMasks, glyphs } =
       braillePool.acquire(cols, rows, sampleCount);
 
-    extractGradedLuminanceFieldInto(
-      rgba,
-      sampleCount,
-      {
-        brightness: 0,
-        contrast,
-        gamma: 1.0,
-        invert,
-      },
-      luma
-    );
-    gradeSourceRgbaInto(rgba, sampleCount, 0, contrast, invert, gradedSrcRgb);
+    if (preprocessedLuma && preprocessedLuma.length >= sampleCount) {
+      applyPreprocessedLumaAndRgbInto(
+        preprocessedLuma,
+        rgba,
+        sampleCount,
+        { contrast, invert, bgKey },
+        luma,
+        gradedSrcRgb
+      );
+    } else {
+      extractGradedLuminanceFieldInto(
+        rgba,
+        sampleCount,
+        {
+          brightness: 0,
+          contrast,
+          gamma: 1.0,
+          invert,
+        },
+        luma
+      );
+      gradeSourceRgbaInto(rgba, sampleCount, 0, contrast, invert, gradedSrcRgb);
+    }
 
     for (let r = 0; r < rows; r += 1) {
       for (let c = 0; c < cols; c += 1) {

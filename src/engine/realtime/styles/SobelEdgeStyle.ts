@@ -10,6 +10,7 @@ import type { RealtimeStylePlugin } from '../../../registry/types';
 import {
   REALTIME_RAMP_PRESETS,
   RealtimeBufferPool,
+  applyPreprocessedLumaAndRgbInto,
   clamp01,
   extractGradedLuminanceFieldInto,
   gradeSourceRgbaInto,
@@ -85,7 +86,7 @@ export const SobelEdgeStyle: RealtimeStylePlugin = {
     },
   ] as const,
 
-  process({ cols, rows, rgba, params }) {
+  process({ cols, rows, rgba, params, preprocessedLuma, bgKey }) {
     const cellCount = cols * rows;
     const edgeThreshold = readNumberParam(params, 'edgeThreshold', 0.22);
     const edgeGain = readNumberParam(params, 'edgeGain', 1.0);
@@ -98,18 +99,29 @@ export const SobelEdgeStyle: RealtimeStylePlugin = {
       rows,
       cellCount
     );
-    extractGradedLuminanceFieldInto(
-      rgba,
-      cellCount,
-      {
-        brightness: 0,
-        contrast,
-        gamma: 1.0,
-        invert,
-      },
-      luma
-    );
-    gradeSourceRgbaInto(rgba, cellCount, 0, contrast, invert, gradedRgb);
+    if (preprocessedLuma && preprocessedLuma.length >= cellCount) {
+      applyPreprocessedLumaAndRgbInto(
+        preprocessedLuma,
+        rgba,
+        cellCount,
+        { contrast, invert, bgKey },
+        luma,
+        gradedRgb
+      );
+    } else {
+      extractGradedLuminanceFieldInto(
+        rgba,
+        cellCount,
+        {
+          brightness: 0,
+          contrast,
+          gamma: 1.0,
+          invert,
+        },
+        luma
+      );
+      gradeSourceRgbaInto(rgba, cellCount, 0, contrast, invert, gradedRgb);
+    }
     const shadeRamp = sobelPool.getRampChars(REALTIME_RAMP_PRESETS.minimal);
 
     const lumaAt = (x: number, y: number): number => {
