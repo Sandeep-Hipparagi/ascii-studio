@@ -78,18 +78,44 @@ function inferWebmTwin(src: string, webmSrc?: string | null): string | null {
   return null;
 }
 
-function scheduleAfterIdle(fn: () => void): () => void {
+function scheduleAfterIdle(fn: () => void, timeoutMs = 2200): () => void {
   if (typeof window === 'undefined') return () => {};
   const w = window as Window & {
     requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
     cancelIdleCallback?: (id: number) => void;
   };
-  if (typeof w.requestIdleCallback === 'function') {
-    const idleId = w.requestIdleCallback(fn, { timeout: 600 });
-    return () => w.cancelIdleCallback?.(idleId);
+  let cancelled = false;
+  let cancelInner: (() => void) | null = null;
+
+  const queueIdle = () => {
+    if (cancelled) return;
+    if (typeof w.requestIdleCallback === 'function') {
+      const idleId = w.requestIdleCallback(fn, { timeout: timeoutMs });
+      cancelInner = () => w.cancelIdleCallback?.(idleId);
+      return;
+    }
+    const timer = window.setTimeout(fn, 150);
+    cancelInner = () => window.clearTimeout(timer);
+  };
+
+  if (typeof document !== 'undefined' && document.readyState !== 'complete') {
+    const onLoad = () => {
+      window.removeEventListener('load', onLoad);
+      queueIdle();
+    };
+    window.addEventListener('load', onLoad, { once: true });
+    return () => {
+      cancelled = true;
+      window.removeEventListener('load', onLoad);
+      cancelInner?.();
+    };
   }
-  const timer = window.setTimeout(fn, 120);
-  return () => window.clearTimeout(timer);
+
+  queueIdle();
+  return () => {
+    cancelled = true;
+    cancelInner?.();
+  };
 }
 
 /**
@@ -229,11 +255,13 @@ export function AsciiMotion({
     let unsubscribeEngine: (() => void) | null = null;
     let resizeObserver: ResizeObserver | null = null;
 
+    let yieldTimer: number | null = null;
     const cancelIdle = scheduleAfterIdle(() => {
       if (cancelled) return;
       const lowPower = isLowPowerDevice();
       const rawCellParam =
         typeof paramsRef.current?.cellSize === 'number' ? paramsRef.current.cellSize : 11.25;
+      const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth < 768;
       const resolveResponsiveCellSize = (): number => {
         const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
         if (isMobile && rawCellParam < 4) return 4;
@@ -244,12 +272,14 @@ export function AsciiMotion({
         const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
         const cellParam = resolveResponsiveCellSize();
         const smallAtlasStyle = style === 'poster-glyph' || style === 'classic-density';
+        const frameBudgetFps = isNarrowViewport ? 20 : rawCellParam <= 4 ? 30 : 25;
         engine = new AsciiEngine(canvas, {
           fontSizeCssPx: cellParam,
           dpr,
+          defaultRamp: style === 'poster-glyph' ? '.K|' : undefined,
           maxAtlasSize: smallAtlasStyle ? 512 : 1024,
           lowPowerMode: lowPower,
-          targetFps: rawCellParam <= 4 ? 30 : 25,
+          targetFps: frameBudgetFps,
         });
       } catch {
         setRenderFailed(true);
@@ -273,76 +303,83 @@ export function AsciiMotion({
         }
       });
 
-      if (style === 'poster-glyph') {
-        engine.setPalette({
-          colorMode: 'source',
-          fgRgba: [255, 255, 255, 255],
-          bgRgba: [0, 0, 0, 255],
-        });
-      } else {
-        engine.setPalette({
-          colorMode: 'monochrome',
-          fgRgba: [244, 244, 245, 255],
-          bgRgba: [0, 0, 0, 255],
-        });
-      }
-
       const activeEngine = engine;
-      const applyStyle = async () => {
+      yieldTimer = window.setTimeout(() => {
+        if (cancelled || engineRef.current !== activeEngine) return;
+
         if (style === 'poster-glyph') {
-          activeEngine.setStylePlugin(PosterGlyphStyle, paramsRef.current);
+          activeEngine.setPalette({
+            colorMode: 'source',
+            fgRgba: [255, 255, 255, 255],
+            bgRgba: [0, 0, 0, 255],
+          });
         } else {
-          const { getStyleById } = await import('../../registry');
-          if (cancelled || engineRef.current !== activeEngine) return;
-          const plugin = getStyleById(style) ?? PosterGlyphStyle;
-          activeEngine.setStylePlugin(plugin, paramsRef.current);
+          activeEngine.setPalette({
+            colorMode: 'monochrome',
+            fgRgba: [244, 244, 245, 255],
+            bgRgba: [0, 0, 0, 255],
+          });
         }
 
-        if (immediateImgElRef.current) {
-          activeEngine.setMediaInput(immediateImgElRef.current);
-          setCanvasReady(true);
-        }
-        setEngineReadyTick((t) => t + 1);
-      };
-
-      void applyStyle();
-
-      let lastCols = -1;
-      let lastRows = -1;
-      let lastCellSize = -1;
-      const syncSize = () => {
-        const rect = container.getBoundingClientRect();
-        const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-        const effCell = resolveResponsiveCellSize();
-        if (Math.abs(effCell - lastCellSize) > 1e-3) {
-          activeEngine.updateUniform('cellSize', effCell);
-        }
-        if (rect.width > 0 && rect.height > 0) {
-          activeEngine.resize(rect.width, rect.height, dpr);
-          const snap = activeEngine.getSnapshot();
-          if (snap.cols !== lastCols || snap.rows !== lastRows || effCell !== lastCellSize) {
-            lastCols = snap.cols;
-            lastRows = snap.rows;
-            lastCellSize = effCell;
-            onGridChangeRef.current?.(snap.cols, snap.rows, effCell);
+        const applyStyle = async () => {
+          if (style === 'poster-glyph') {
+            activeEngine.setStylePlugin(PosterGlyphStyle, paramsRef.current);
+          } else {
+            const { getStyleById } = await import('../../registry');
+            if (cancelled || engineRef.current !== activeEngine) return;
+            const plugin = getStyleById(style) ?? PosterGlyphStyle;
+            activeEngine.setStylePlugin(plugin, paramsRef.current);
           }
-        }
-      };
 
-      syncSize();
-      resizeObserver = new ResizeObserver(syncSize);
-      resizeObserver.observe(container);
+          if (immediateImgElRef.current) {
+            activeEngine.setMediaInput(immediateImgElRef.current);
+            setCanvasReady(true);
+          }
+          setEngineReadyTick((t) => t + 1);
+        };
 
-      void activeEngine.refreshFonts().then((rebuilt) => {
-        if (!cancelled && rebuilt) {
-          syncSize();
-        }
-      });
-    });
+        void applyStyle();
+
+        let lastCols = -1;
+        let lastRows = -1;
+        let lastCellSize = -1;
+        const syncSize = () => {
+          const rect = container.getBoundingClientRect();
+          const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+          const effCell = resolveResponsiveCellSize();
+          if (Math.abs(effCell - lastCellSize) > 1e-3) {
+            activeEngine.updateUniform('cellSize', effCell);
+          }
+          if (rect.width > 0 && rect.height > 0) {
+            activeEngine.resize(rect.width, rect.height, dpr);
+            const snap = activeEngine.getSnapshot();
+            if (snap.cols !== lastCols || snap.rows !== lastRows || effCell !== lastCellSize) {
+              lastCols = snap.cols;
+              lastRows = snap.rows;
+              lastCellSize = effCell;
+              onGridChangeRef.current?.(snap.cols, snap.rows, effCell);
+            }
+          }
+        };
+
+        syncSize();
+        resizeObserver = new ResizeObserver(syncSize);
+        resizeObserver.observe(container);
+
+        void activeEngine.refreshFonts().then((rebuilt) => {
+          if (!cancelled && rebuilt) {
+            syncSize();
+          }
+        });
+      }, 0);
+    }, 2400);
 
     return () => {
       cancelled = true;
       cancelIdle();
+      if (yieldTimer !== null) {
+        window.clearTimeout(yieldTimer);
+      }
       unsubscribeEngine?.();
       resizeObserver?.disconnect();
       if (engine) {
