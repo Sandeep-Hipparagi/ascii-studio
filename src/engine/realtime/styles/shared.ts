@@ -4,6 +4,13 @@
  * Web Workers, and Node test environments.
  */
 
+import {
+  RAMP_CANDIDATE_POOLS,
+  RAMP_TARGET_COUNTS,
+  calibrateRampByCoverage,
+  fallbackMeasureGlyphCoverage,
+} from '../../core/rampCalibration';
+
 export const SRGB_TO_LINEAR = new Float32Array(256);
 for (let i = 0; i < 256; i += 1) {
   const u = i / 255;
@@ -11,11 +18,31 @@ for (let i = 0; i < 256; i += 1) {
     u <= 0.04045 ? u / 12.92 : Math.pow((u + 0.055) / 1.055, 2.4);
 }
 
+const CALIBRATED_CLASSIC = calibrateRampByCoverage(
+  RAMP_CANDIDATE_POOLS.classic,
+  fallbackMeasureGlyphCoverage,
+  { targetCount: RAMP_TARGET_COUNTS.classic }
+).ramp;
+
+const CALIBRATED_DETAILED = calibrateRampByCoverage(
+  RAMP_CANDIDATE_POOLS.detailed,
+  fallbackMeasureGlyphCoverage,
+  { targetCount: RAMP_TARGET_COUNTS.detailed }
+).ramp;
+
+const CALIBRATED_BLOCKS = calibrateRampByCoverage(
+  RAMP_CANDIDATE_POOLS.blocks,
+  fallbackMeasureGlyphCoverage,
+  { targetCount: RAMP_TARGET_COUNTS.blocks }
+).ramp;
+
 export const REALTIME_RAMP_PRESETS = {
-  standard: ' .:-=+*#%@',
-  dense: " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
+  classic: CALIBRATED_CLASSIC,
+  standard: CALIBRATED_CLASSIC,
+  detailed: CALIBRATED_DETAILED,
+  dense: CALIBRATED_DETAILED,
   minimal: ' .:+*#@',
-  blocks: ' ░▒▓█',
+  blocks: CALIBRATED_BLOCKS,
 } as const;
 
 export type RealtimeRampKey = keyof typeof REALTIME_RAMP_PRESETS;

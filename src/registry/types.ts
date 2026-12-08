@@ -24,6 +24,7 @@ export type GenerativeCategory =
 
 export type BuiltInRampId =
   | 'classic'
+  | 'detailed'
   | 'dense'
   | 'minimal'
   | 'blocks'
@@ -165,6 +166,8 @@ export interface RealtimeProcessorInput {
   readonly reducedMotion?: boolean;
   /** Per-engine state map so multiple canvas instances never share temporal buffers. */
   readonly stateMap?: Map<string, unknown>;
+  /** Ink-coverage calibrated ramp string measured by the active GlyphAtlas. */
+  readonly calibratedRamp?: string;
 }
 
 export interface RealtimeStyleOutput extends CellFieldOutput {

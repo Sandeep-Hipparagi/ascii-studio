@@ -18,6 +18,12 @@ import { GLSL_PRELUDE } from '../glsl/prelude.glsl';
 import { MediaPipeline, DEFAULT_MEDIA_GRADING, quantizeAngleToGlyph } from '../realtime/MediaPipeline';
 import { isLowPowerDevice } from './runtimeProfile';
 import { computeContainRect, computeMediaGridDims } from './gridSizing';
+import {
+  RAMP_CANDIDATE_POOLS,
+  RAMP_TARGET_COUNTS,
+  calibrateRampByCoverage,
+  fallbackMeasureGlyphCoverage,
+} from './rampCalibration';
 import { GlyphAtlas } from './GlyphAtlas';
 import { WebGLInstancedRenderer } from './WebGLInstancedRenderer';
 import {
@@ -52,11 +58,25 @@ export interface AsciiEngineOptions {
   readonly fitToMediaAspect?: boolean;
 }
 
-const DEFAULT_RAMP = ' .:-=+*#%@';
+const DEFAULT_DETAILED_RAMP = calibrateRampByCoverage(
+  RAMP_CANDIDATE_POOLS.detailed,
+  fallbackMeasureGlyphCoverage,
+  { targetCount: RAMP_TARGET_COUNTS.detailed }
+).ramp;
+
+const DEFAULT_CLASSIC_RAMP = calibrateRampByCoverage(
+  RAMP_CANDIDATE_POOLS.classic,
+  fallbackMeasureGlyphCoverage,
+  { targetCount: RAMP_TARGET_COUNTS.classic }
+).ramp;
+
+const DEFAULT_RAMP = DEFAULT_DETAILED_RAMP;
 
 const BUILTIN_RAMPS: Readonly<Record<string, string>> = {
-  classic: ' .:-=+*#%@',
-  dense: " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
+  classic: DEFAULT_CLASSIC_RAMP,
+  standard: DEFAULT_CLASSIC_RAMP,
+  detailed: DEFAULT_DETAILED_RAMP,
+  dense: DEFAULT_DETAILED_RAMP,
   minimal: ' .:+*#@',
   blocks: ' ░▒▓█',
   'box-drawing': ' ·─│┌┐└┘├┤┬┴┼╬',
@@ -691,7 +711,7 @@ export class AsciiEngine {
 
   private getOrComputeSortedDenseRamp(): string {
     if (!this.sortedDenseRamp) {
-      this.sortedDenseRamp = this.atlas.sortRampByVisualDensity(resolveRampChars('dense'));
+      this.sortedDenseRamp = this.atlas.getCalibratedPresetRamp('detailed');
     }
     return this.sortedDenseRamp;
   }
@@ -699,15 +719,20 @@ export class AsciiEngine {
   public setRamp(ramp: string, sortByDensity = false): void {
     const resolved = resolveRampChars(ramp);
     const isDensePreset =
+      ramp === 'detailed' ||
       ramp === 'dense' ||
       ramp === BUILTIN_RAMPS.dense ||
       (this.sortedDenseRamp !== null && ramp === this.sortedDenseRamp);
+    const isCalibratedShortPreset =
+      ramp === 'classic' || ramp === 'standard' || ramp === 'blocks';
     this.activeRampIsDensePreset = isDensePreset;
     this.rampString = isDensePreset
       ? this.getOrComputeSortedDenseRamp()
-      : sortByDensity
-        ? this.atlas.sortRampByVisualDensity(resolved)
-        : resolved;
+      : isCalibratedShortPreset
+        ? this.atlas.getCalibratedPresetRamp(ramp)
+        : sortByDensity
+          ? this.atlas.sortRampByVisualDensity(resolved)
+          : resolved;
     this.rampChars = Array.from(this.rampString);
     this.atlas.ensureGlyphs(this.rampString);
     this.markDirty();
@@ -1112,6 +1137,14 @@ export class AsciiEngine {
           this.activeRealtimePlugin,
           sample.rgba
         );
+        const rampPresetParam =
+          typeof effectiveParams.rampPreset === 'string'
+            ? effectiveParams.rampPreset
+            : undefined;
+        const calibratedRamp =
+          rampPresetParam && rampPresetParam !== 'minimal'
+            ? this.atlas.getCalibratedPresetRamp(rampPresetParam)
+            : undefined;
         cellField = this.activeRealtimePlugin.process({
           cols: sample.cols,
           rows: sample.rows,
@@ -1132,6 +1165,7 @@ export class AsciiEngine {
           viewportCssHeight: this.viewportCssH,
           reducedMotion: this.reducedMotion,
           stateMap: this.pluginStateMap,
+          calibratedRamp,
         });
       } else {
         cellField = this.media.processFrame(

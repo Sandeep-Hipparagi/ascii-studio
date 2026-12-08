@@ -25,8 +25,8 @@ export const ClassicDensityStyle: RealtimeStylePlugin = {
   name: 'Classic Density',
   category: 'density',
   description:
-    'Perceptual Rec. 709 luminance mapping with gamma/contrast grading, auto-levels stretch, and selectable ASCII/block ramps.',
-  defaultRamp: 'classic',
+    'Perceptual Rec. 709 luminance mapping with gamma/contrast grading, auto-levels stretch, and ink-coverage calibrated ASCII/block ramps.',
+  defaultRamp: 'detailed',
   uniformSchema: [
     {
       id: 'rampPreset',
@@ -35,12 +35,12 @@ export const ClassicDensityStyle: RealtimeStylePlugin = {
       kind: 'select',
       group: 'shape',
       options: [
-        { value: 'standard', label: 'Standard (10)' },
-        { value: 'dense', label: 'Dense (70)' },
+        { value: 'detailed', label: 'Detailed (~70)' },
+        { value: 'classic', label: 'Classic (10)' },
+        { value: 'blocks', label: 'Blocks' },
         { value: 'minimal', label: 'Minimal (7)' },
-        { value: 'blocks', label: 'Unicode Blocks' },
       ],
-      default: 'standard',
+      default: 'detailed',
     },
     {
       id: 'contrast',
@@ -71,10 +71,13 @@ export const ClassicDensityStyle: RealtimeStylePlugin = {
     },
   ] as const,
 
-  process({ cols, rows, rgba, params }) {
+  process({ cols, rows, rgba, params, calibratedRamp }) {
     const cellCount = cols * rows;
-    const rampKey = readStringParam(params, 'rampPreset', 'standard') as RealtimeRampKey;
-    const resolvedRamp = REALTIME_RAMP_PRESETS[rampKey] ?? REALTIME_RAMP_PRESETS.standard;
+    const rampKey = readStringParam(params, 'rampPreset', 'detailed') as RealtimeRampKey;
+    const resolvedRamp =
+      calibratedRamp && rampKey !== 'minimal'
+        ? calibratedRamp
+        : (REALTIME_RAMP_PRESETS[rampKey] ?? REALTIME_RAMP_PRESETS.detailed);
     const rampChars = classicPool.getRampChars(resolvedRamp);
 
     const contrast = readNumberParam(params, 'contrast', 0.16);

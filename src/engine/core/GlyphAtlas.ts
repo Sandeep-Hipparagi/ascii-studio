@@ -5,6 +5,12 @@
  */
 
 import type { AtlasFilterMode, GlyphAtlasMetrics, GlyphSlot } from './types';
+import {
+  RAMP_CANDIDATE_POOLS,
+  RAMP_TARGET_COUNTS,
+  calibrateRampByCoverage,
+  type CalibratedRampId,
+} from './rampCalibration';
 
 export interface GlyphAtlasOptions {
   readonly fontFamily?: string;
@@ -414,6 +420,32 @@ export class GlyphAtlas {
     return alphaSum / (w * h * 255);
   }
 
+  public getCalibratedPresetRamp(presetId: CalibratedRampId | string): string {
+    const normalizedId: CalibratedRampId =
+      presetId === 'classic' || presetId === 'standard'
+        ? 'classic'
+        : presetId === 'blocks'
+          ? 'blocks'
+          : 'detailed';
+    const cacheKey = `preset:${normalizedId}|${this.fontFamily}|${Math.round(this.fontSizeCssPx * 10)}|${this.dpr}|${this.squareCells ? 1 : 0}`;
+    const cached = sortedRampCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const result = calibrateRampByCoverage(
+      RAMP_CANDIDATE_POOLS[normalizedId],
+      (ch) => this.measureGlyphDensity(ch),
+      { targetCount: RAMP_TARGET_COUNTS[normalizedId] }
+    );
+
+    if (sortedRampCache.size > 64) {
+      sortedRampCache.clear();
+    }
+    sortedRampCache.set(cacheKey, result.ramp);
+    return result.ramp;
+  }
+
   /**
    * Sorts a custom character ramp from lowest visual ink coverage (darkest)
    * to highest visual ink coverage (brightest), deduplicating codepoints.
@@ -426,19 +458,11 @@ export class GlyphAtlas {
       return cached;
     }
 
-    const unique = Array.from(new Set(Array.from(chars)));
-    const measured = unique.map((ch) => ({
-      ch,
-      density: this.measureGlyphDensity(ch),
-      codePoint: ch.codePointAt(0) ?? 0,
-    }));
-
-    measured.sort((a, b) => {
-      if (a.density !== b.density) return a.density - b.density;
-      return a.codePoint - b.codePoint;
-    });
-
-    const sorted = measured.map((entry) => entry.ch).join('');
+    const { ramp: sorted } = calibrateRampByCoverage(
+      chars,
+      (ch) => this.measureGlyphDensity(ch),
+      { dedupEps: 0 }
+    );
     if (sortedRampCache.size > 64) {
       sortedRampCache.clear();
     }

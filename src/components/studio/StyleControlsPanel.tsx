@@ -67,14 +67,10 @@ type AccordionSectionId =
   | 'postfx';
 
 const RAMP_OPTIONS = [
-  { id: 'classic', label: 'Standard', value: ' .:-=+*#%@' },
-  {
-    id: 'dense',
-    label: 'Dense (70)',
-    value: " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
-  },
+  { id: 'detailed', label: 'Detailed (~70)', value: 'detailed' },
+  { id: 'classic', label: 'Classic (10)', value: 'classic' },
+  { id: 'blocks', label: 'Blocks', value: 'blocks' },
   { id: 'minimal', label: 'Minimal', value: ' .:+*#@' },
-  { id: 'blocks', label: 'Blocks', value: ' ░▒▓█' },
   { id: 'directional', label: 'Directional', value: ' .-|/\\+*' },
 ] as const;
 
@@ -577,20 +573,20 @@ export function StyleControlsPanel({
               <div className="flex flex-wrap gap-1.5">
                 {RAMP_OPTIONS.map((opt) => {
                   const resolvedOptValue =
-                    opt.id === 'dense' ? (snapshot.sortedDenseRamp ?? opt.value) : opt.value;
+                    opt.id === 'detailed' ? (snapshot.sortedDenseRamp ?? opt.value) : opt.value;
                   const isSelected =
                     snapshot.ramp === resolvedOptValue ||
                     snapshot.ramp === opt.value ||
-                    (opt.id === 'dense' &&
-                      snapshot.ramp.length === opt.value.length &&
-                      Array.from(snapshot.ramp).every((ch) => opt.value.includes(ch)));
+                    (opt.id === 'detailed' && snapshot.ramp.length >= 40) ||
+                    (opt.id === 'classic' && snapshot.ramp.length === 10) ||
+                    (opt.id === 'blocks' && snapshot.ramp.includes('▓'));
                   return (
                     <button
                       key={opt.id}
                       type="button"
                       onClick={() => {
                         setCustomRampDraft(resolvedOptValue);
-                        onSetRamp(resolvedOptValue, opt.id === 'dense');
+                        onSetRamp(opt.value, false);
                       }}
                       className={`rounded border px-2 py-1 text-[11px] transition ${
                         isSelected

@@ -464,7 +464,8 @@ describe('Export Parity, Vector Braille & Invert Flag Consistency', () => {
       const normalGlyph0 = normalOut.glyphs?.[0];
       const normalGlyph1 = normalOut.glyphs?.[1];
       expect(normalGlyph0).toBe(' ');
-      expect(normalGlyph1).toBe('@');
+      expect(normalGlyph1).toBeTruthy();
+      expect(normalGlyph1).not.toBe(' ');
 
       const invertedOut = ClassicDensityStyle.process({
         cols: srcCols,
@@ -472,7 +473,7 @@ describe('Export Parity, Vector Braille & Invert Flag Consistency', () => {
         rgba,
         params: { ...getDefaultParams(ClassicDensityStyle), invert: true },
       });
-      expect(invertedOut.glyphs?.[0]).toBe('@');
+      expect(invertedOut.glyphs?.[0]).toBe(normalGlyph1);
       expect(invertedOut.glyphs?.[1]).toBe(' ');
 
       // Verify GLSL prelude reads u_grading.w for invert parity
