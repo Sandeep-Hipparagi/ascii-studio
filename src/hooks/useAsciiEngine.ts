@@ -423,6 +423,22 @@ export function useAsciiEngine(initialStyleId = 'classic-density') {
       stopWebcamStream();
       revokeObjectUrl();
       ensureRealtimeTarget(engine);
+
+      if (asset.defaultStyleId) {
+        const presetPlugin = getStyleById(asset.defaultStyleId);
+        if (presetPlugin) {
+          activeStyleIdRef.current = presetPlugin.id;
+          lastRealtimeStyleIdRef.current = presetPlugin.id;
+          engine.setStylePlugin(presetPlugin, asset.defaultStyleParams);
+          if (presetPlugin.id === 'poster-glyph') {
+            engine.setPalette({
+              colorMode: 'source',
+              fgRgba: [255, 255, 255, 255],
+              bgRgba: [0, 0, 0, 255],
+            });
+          }
+        }
+      }
       engine.setMediaInput(video, asset.id);
       disposeOwnedVideo();
       ownedVideoElRef.current = video;

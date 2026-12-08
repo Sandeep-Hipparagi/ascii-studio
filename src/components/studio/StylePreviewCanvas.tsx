@@ -320,7 +320,12 @@ function recomputeLiveSlots(): void {
   }
 }
 
-function useLiveMotionSlot(cardId: string, isVisible: boolean, isHovered: boolean, reducedMotion: boolean): boolean {
+export function useGalleryLiveSlot(
+  cardId: string,
+  isVisible: boolean,
+  isHovered: boolean,
+  reducedMotion: boolean
+): boolean {
   const [isLive, setIsLive] = useState(false);
 
   useEffect(() => {
@@ -386,7 +391,7 @@ export function StylePreviewCanvas({ plugin, active }: StylePreviewCanvasProps) 
     return observeVisibility(el, setIsVisible);
   }, []);
 
-  const isLiveSlot = useLiveMotionSlot(plugin.id, isVisible, active, reducedMotion);
+  const isLiveSlot = useGalleryLiveSlot(plugin.id, isVisible, active, reducedMotion);
   const previewMedia = getCardPreviewMedia(plugin.id);
 
   // Render crisp static ASCII snapshot of the style using per-card preview media

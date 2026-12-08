@@ -1,11 +1,13 @@
 'use client';
 
 import {
+  useCallback,
   useEffect,
   useId,
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 
@@ -34,22 +36,31 @@ export interface AsciiMotionProps {
   readonly className?: string;
   /** CSS aspect-ratio (defaults to `'4 / 5'`). */
   readonly aspectRatio?: string;
+  /** Intrinsic poster dimensions for zero-CLS aspect sizing. */
+  readonly posterWidth?: number;
+  readonly posterHeight?: number;
   /** Accessible description for the rendered canvas (`role="img"`). */
   readonly ariaLabel?: string;
   /** Elevate poster priority when this component is the page LCP element. */
   readonly priority?: boolean;
   /** Allows callers (e.g. card grid budgets) to pause/resume live playback. */
   readonly animate?: boolean;
-  /** Replays the style's reveal wipe when hovered with a fine pointer. */
+  /** Replays the clip from frame 0 and restarts reveal when hovered with a fine pointer. */
   readonly replayOnHover?: boolean;
-  /** Incrementing counter that programmatically replays the reveal animation. */
+  /** Replays the clip from frame 0 on tap/click. */
+  readonly replayOnTap?: boolean;
+  /** Enables keyboard Space/Enter play-pause toggle on the tile container. */
+  readonly interactivePlayback?: boolean;
+  /** Optional scroll-scrubbed playback flag (off by default). */
+  readonly scrollScrub?: boolean;
+  /** Incrementing counter that programmatically replays the animation from frame 0. */
   readonly replayKey?: number;
   /** Optional static ASCII fallback rendered if both WebGL2 and Canvas2D fail. */
   readonly fallbackAscii?: string;
   /** Omit opaque bg-black so underlying thumbnail stays visible until canvasReady. */
   readonly transparentBg?: boolean;
-  /** Optional callback invoked when responsive grid dimensions change. */
-  readonly onGridChange?: (cols: number, rows: number) => void;
+  /** Optional callback invoked when responsive grid dimensions or cell size change. */
+  readonly onGridChange?: (cols: number, rows: number, effectiveCellSize?: number) => void;
 }
 
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v)(\?.*)?$/i;
@@ -95,10 +106,15 @@ export function AsciiMotion({
   params,
   className = '',
   aspectRatio = '4 / 5',
+  posterWidth = 720,
+  posterHeight = 900,
   ariaLabel,
   priority = false,
   animate = true,
   replayOnHover = false,
+  replayOnTap = false,
+  interactivePlayback = false,
+  scrollScrub = false,
   replayKey = 0,
   fallbackAscii,
   transparentBg = false,
@@ -128,6 +144,7 @@ export function AsciiMotion({
   const [dataSaver, setDataSaver] = useState(false);
   const [manualVideoLoad, setManualVideoLoad] = useState(false);
   const [leaseActive, setLeaseActive] = useState(true);
+  const [userPaused, setUserPaused] = useState(false);
   const [isContextLost, setIsContextLost] = useState(false);
   const [canvasReady, setCanvasReady] = useState(false);
   const [renderFailed, setRenderFailed] = useState(false);
@@ -215,18 +232,24 @@ export function AsciiMotion({
     const cancelIdle = scheduleAfterIdle(() => {
       if (cancelled) return;
       const lowPower = isLowPowerDevice();
+      const rawCellParam =
+        typeof paramsRef.current?.cellSize === 'number' ? paramsRef.current.cellSize : 11.25;
+      const resolveResponsiveCellSize = (): number => {
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+        if (isMobile && rawCellParam < 4) return 4;
+        if (lowPower && rawCellParam >= 6 && rawCellParam < 10) return 10;
+        return Math.max(3, rawCellParam);
+      };
       try {
         const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-        const rawCellParam =
-          typeof paramsRef.current?.cellSize === 'number' ? paramsRef.current.cellSize : 11.25;
-        const cellParam = lowPower && rawCellParam < 10 ? 10 : rawCellParam;
+        const cellParam = resolveResponsiveCellSize();
         const smallAtlasStyle = style === 'poster-glyph' || style === 'classic-density';
         engine = new AsciiEngine(canvas, {
           fontSizeCssPx: cellParam,
           dpr,
           maxAtlasSize: smallAtlasStyle ? 512 : 1024,
           lowPowerMode: lowPower,
-          targetFps: 25,
+          targetFps: rawCellParam <= 4 ? 30 : 25,
         });
       } catch {
         setRenderFailed(true);
@@ -286,16 +309,22 @@ export function AsciiMotion({
 
       let lastCols = -1;
       let lastRows = -1;
+      let lastCellSize = -1;
       const syncSize = () => {
         const rect = container.getBoundingClientRect();
         const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+        const effCell = resolveResponsiveCellSize();
+        if (Math.abs(effCell - lastCellSize) > 1e-3) {
+          activeEngine.updateUniform('cellSize', effCell);
+        }
         if (rect.width > 0 && rect.height > 0) {
           activeEngine.resize(rect.width, rect.height, dpr);
           const snap = activeEngine.getSnapshot();
-          if (snap.cols !== lastCols || snap.rows !== lastRows) {
+          if (snap.cols !== lastCols || snap.rows !== lastRows || effCell !== lastCellSize) {
             lastCols = snap.cols;
             lastRows = snap.rows;
-            onGridChangeRef.current?.(snap.cols, snap.rows);
+            lastCellSize = effCell;
+            onGridChangeRef.current?.(snap.cols, snap.rows, effCell);
           }
         }
       };
@@ -330,22 +359,55 @@ export function AsciiMotion({
     if (!engine) return;
     engine.setReducedMotion(reducedMotion);
     const currentParams = paramsRef.current;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    let effectiveCell = typeof currentParams?.cellSize === 'number' ? currentParams.cellSize : undefined;
+    if (effectiveCell !== undefined && isMobile && effectiveCell < 4) {
+      effectiveCell = 4;
+    }
     if (currentParams) {
       for (const [key, val] of Object.entries(currentParams)) {
         if (val !== undefined) {
-          engine.updateUniform(key, val);
+          engine.updateUniform(key, key === 'cellSize' && effectiveCell !== undefined ? effectiveCell : val);
         }
       }
     }
     const snap = engine.getSnapshot();
-    onGridChangeRef.current?.(snap.cols, snap.rows);
+    onGridChangeRef.current?.(snap.cols, snap.rows, effectiveCell);
   }, [engineReadyTick, paramsKey, reducedMotion, style]);
 
-  // Trigger reveal replay on explicit replayKey increment
+  const replayFromStart = useCallback(() => {
+    if (reducedMotion) return;
+    setUserPaused(false);
+    setLeaseActive(true);
+    if (isVideoSource(src)) {
+      acquireLiveCanvasLease(leaseId, () => {
+        setLeaseActive(false);
+      });
+    }
+    const video = videoRef.current;
+    if (video && video.readyState >= 1) {
+      try {
+        video.currentTime = 0;
+      } catch {
+        // Ignore seek errors while metadata loads
+      }
+      if (!scrollScrub) {
+        void video.play().catch(() => {});
+      }
+    }
+    const engine = engineRef.current;
+    if (engine) {
+      engine.setPlaying(!scrollScrub);
+      engine.replayReveal();
+    }
+  }, [leaseId, reducedMotion, scrollScrub, src]);
+
+  // Trigger replay from frame 0 on explicit replayKey increment
   useEffect(() => {
     if (replayKey <= 0 || reducedMotion) return;
-    engineRef.current?.replayReveal();
-  }, [replayKey, reducedMotion]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    replayFromStart();
+  }, [replayFromStart, replayKey, reducedMotion]);
 
   // Load poster/image immediately on mount (even before engine initializes lazily)
   useEffect(() => {
@@ -486,12 +548,19 @@ export function AsciiMotion({
     };
   }, [animate, dataSaver, engineReadyTick, isTabVisible, isVisible, leaseActive, manualVideoLoad, poster, reducedMotion, src, style, webmSrc]);
 
-  // Pause/resume playback cleanly on visibility & intersection changes
+  // Pause/resume playback cleanly on visibility, scroll-scrub & intersection changes
   useEffect(() => {
     const engine = engineRef.current;
     const video = videoRef.current;
     const shouldRun =
-      animate && isVisible && isTabVisible && leaseActive && !reducedMotion && (!dataSaver || manualVideoLoad);
+      animate &&
+      !userPaused &&
+      !scrollScrub &&
+      isVisible &&
+      isTabVisible &&
+      leaseActive &&
+      !reducedMotion &&
+      (!dataSaver || manualVideoLoad);
 
     if (video) {
       if (shouldRun) {
@@ -506,11 +575,52 @@ export function AsciiMotion({
     if (engine) {
       engine.setPlaying(shouldRun);
     }
-  }, [animate, dataSaver, isTabVisible, isVisible, leaseActive, manualVideoLoad, reducedMotion]);
+  }, [animate, dataSaver, isTabVisible, isVisible, leaseActive, manualVideoLoad, reducedMotion, scrollScrub, userPaused]);
 
-  const handlePointerEnter = () => {
-    if (replayOnHover && !reducedMotion) {
-      engineRef.current?.replayReveal();
+  // Optional scroll-scrubbed playback (disabled unless scrollScrub=true)
+  useEffect(() => {
+    if (!scrollScrub || reducedMotion) return;
+    const el = containerRef.current;
+    if (!el || typeof window === 'undefined') return;
+
+    const syncScrollTime = () => {
+      const video = videoRef.current;
+      const engine = engineRef.current;
+      if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+      const rect = el.getBoundingClientRect();
+      const total = window.innerHeight + rect.height;
+      const progress = Math.max(0, Math.min(1, (window.innerHeight - rect.top) / Math.max(1, total)));
+      video.pause();
+      try {
+        video.currentTime = progress * Math.max(0.01, video.duration - 0.04);
+      } catch {
+        // Ignore seek failures
+      }
+      engine?.markDirty();
+    };
+
+    syncScrollTime();
+    window.addEventListener('scroll', syncScrollTime, { passive: true });
+    return () => window.removeEventListener('scroll', syncScrollTime);
+  }, [engineReadyTick, reducedMotion, scrollScrub]);
+
+  const handlePointerEnter = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'touch' && replayOnHover && !reducedMotion) {
+      replayFromStart();
+    }
+  };
+
+  const handleClick = () => {
+    if (replayOnTap && !reducedMotion) {
+      replayFromStart();
+    }
+  };
+
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!interactivePlayback || reducedMotion) return;
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      setUserPaused((p) => !p);
     }
   };
 
@@ -534,10 +644,15 @@ export function AsciiMotion({
     <div
       ref={containerRef}
       style={containerStyle}
+      tabIndex={interactivePlayback ? 0 : undefined}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
       onPointerEnter={handlePointerEnter}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
-      className={`relative w-full overflow-hidden ${transparentBg ? 'bg-transparent' : 'bg-black'} ${className}`}
+      className={`relative w-full overflow-hidden ${transparentBg ? 'bg-transparent' : 'bg-black'} ${
+        interactivePlayback ? 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400' : ''
+      } ${className}`}
     >
       {/* Poster image rendered immediately for zero-CLS & instant LCP */}
       {poster && (
@@ -546,8 +661,8 @@ export function AsciiMotion({
           src={poster}
           alt={renderFailed || isContextLost ? resolvedLabel : ''}
           aria-hidden={renderFailed || isContextLost ? undefined : true}
-          width={720}
-          height={900}
+          width={posterWidth}
+          height={posterHeight}
           loading={priority ? 'eager' : 'lazy'}
           fetchPriority={priority ? 'high' : 'low'}
           decoding="async"

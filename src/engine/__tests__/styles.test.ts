@@ -40,6 +40,7 @@ import { ReactionDiffusionStyle } from '../generative/ReactionDiffusionStyle';
 import { GLSL_PRELUDE } from '../glsl/prelude.glsl';
 import {
   CURATED_SAMPLE_ASSETS,
+  DOT_MATRIX_HORSE_PRESET,
   REALTIME_STYLE_SAMPLE_IDS,
   REALTIME_STYLE_SAMPLE_PATHS,
   getCuratedSampleById,
@@ -506,7 +507,7 @@ describe('Curated Sample Assets & Real-Time Style Mappings', () => {
     const procedural = CURATED_SAMPLE_ASSETS.filter((a) => a.category === 'procedural');
 
     expect(images).toHaveLength(6);
-    expect(videos).toHaveLength(5);
+    expect(videos).toHaveLength(6);
     expect(procedural).toHaveLength(3);
 
     for (const asset of CURATED_SAMPLE_ASSETS) {
@@ -908,5 +909,18 @@ describe('Shareable Studio Permalinks & Curated Poster-Glyph Presets', () => {
       expect(getStyleById(preset.payload.style)).toBeDefined();
       expect(preset.payload.ramp).toBeTruthy();
     }
+  });
+
+  it('registers Dot Matrix Horse curated sample and preset cleanly', () => {
+    const horseAsset = getCuratedSampleById('horse-gallop');
+    expect(horseAsset).toBeDefined();
+    expect(horseAsset?.label).toBe('Horse Gallop (Dot Matrix Loop)');
+    expect(horseAsset?.src).toBe('/motion/horse-gallop.mp4');
+    expect(horseAsset?.defaultStyleId).toBe('poster-glyph');
+    expect(horseAsset?.defaultStyleParams).toEqual(DOT_MATRIX_HORSE_PRESET);
+    expect(DOT_MATRIX_HORSE_PRESET.cellSize).toBe(3);
+    expect(DOT_MATRIX_HORSE_PRESET.bands).toBe(4);
+    expect(DOT_MATRIX_HORSE_PRESET.ramp).toBe('dot-matrix');
+    expect(DOT_MATRIX_HORSE_PRESET.bgKey).toBe(0.18);
   });
 });

@@ -301,6 +301,24 @@ async function runBrowserChecks(browserBin, baseUrl) {
       console.log(
         `  [browser] ${route} -> canvas ${probe.canvasW}x${probe.canvasH}, 0 console errors, 0 CSP violations`
       );
+
+      if (route === '/styles') {
+        const galleryProbeRes = await pageCdp.send('Runtime.evaluate', {
+          expression: `(() => ({
+            cardCount: document.querySelectorAll('article').length,
+            showcaseCount: document.querySelectorAll('[data-showcase-clip]').length,
+            hasFeaturedHorse: Boolean(document.querySelector('[data-featured-motion="horse-gallop"]')),
+          }))()`,
+          returnByValue: true,
+        });
+        const gp = galleryProbeRes.result?.value;
+        if (gp?.cardCount !== 10 || gp?.showcaseCount !== 4 || !gp?.hasFeaturedHorse) {
+          throw new Error(`/styles structure check failed: ${JSON.stringify(gp)}`);
+        }
+        console.log(
+          `  [browser] /styles verified ${gp.cardCount} cards, ${gp.showcaseCount} showcase clips, featured horse=${gp.hasFeaturedHorse}`
+        );
+      }
     }
 
     // Verify Samples popover: scroll below-the-fold Studio into view, then switch curated image & golden mandala MP4
@@ -448,6 +466,9 @@ async function run() {
       '/motion/flower-bloom.mp4',
       '/motion/flower-bloom.webm',
       '/motion/flower-bloom.webp',
+      '/motion/horse-gallop.mp4',
+      '/motion/horse-gallop.webm',
+      '/motion/horse-gallop.webp',
     ];
 
     for (const route of requiredRoutes) {

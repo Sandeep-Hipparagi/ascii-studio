@@ -14,7 +14,27 @@ export interface CuratedSampleAsset {
   readonly src: string;
   readonly description: string;
   readonly durationLabel?: string;
+  readonly defaultStyleId?: string;
+  readonly defaultStyleParams?: Readonly<Record<string, number | string | boolean>>;
 }
+
+export const DOT_MATRIX_HORSE_PRESET = {
+  cellSize: 3,
+  bands: 4,
+  ramp: 'dot-matrix',
+  bgKey: 0.18,
+  contrast: 1.35,
+  gamma: 0.9,
+  hysteresis: 0.03,
+  smoothing: 0.35,
+  reveal: 'none',
+  breathing: false,
+  pointerFx: false,
+  ditherEdge: true,
+  ditherSize: '4',
+  gutterPx: 1,
+  tone: 'mono',
+} as const;
 
 export const CURATED_SAMPLE_ASSETS: readonly CuratedSampleAsset[] = [
   // Curated Monochrome Classical Dance Images
@@ -85,6 +105,16 @@ export const CURATED_SAMPLE_ASSETS: readonly CuratedSampleAsset[] = [
     src: '/motion/flower-bloom.mp4',
     description: '7.2s procedural chiaroscuro lotus bloom loop on pure black.',
     durationLabel: '7.2s',
+  },
+  {
+    id: 'horse-gallop',
+    label: 'Horse Gallop (Dot Matrix Loop)',
+    category: 'video',
+    src: '/motion/horse-gallop.mp4',
+    description: '9.7s 720×400 monochrome 4-state dot-matrix galloping horse loop.',
+    durationLabel: '9.7s',
+    defaultStyleId: 'poster-glyph',
+    defaultStyleParams: DOT_MATRIX_HORSE_PRESET,
   },
 
   // Golden Mandala Motion Loops (15s)

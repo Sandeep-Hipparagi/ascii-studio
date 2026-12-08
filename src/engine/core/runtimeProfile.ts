@@ -32,7 +32,7 @@ interface LiveCanvasLease {
 const activeLeases: LiveCanvasLease[] = [];
 
 export function getMaxSitewideLiveCanvases(): number {
-  return isLowPowerDevice() ? 2 : 4;
+  return 2;
 }
 
 /**
