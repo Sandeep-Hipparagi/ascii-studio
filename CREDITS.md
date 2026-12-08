@@ -16,4 +16,5 @@ ASCII Studio is open-source software licensed under the [MIT License](./LICENSE)
 ## Sample Media & Motion Loops (`/public/motion` & `/public/samples`)
 - **`public/motion/eye-alt.*`** & **`flower-bloom.*`** — 100% originally synthesized procedural chiaroscuro grayscale loops encoded at `720×900` (`4:5`) via `scripts/prep-media.mjs` + FFmpeg/VP9/H.264/WebP.
 - **`public/motion/eye.*`** (`10.6s` hero study) — Restored per owner preference on the Home Hero section (`TODO`: swap `media-src/eye.mp4` and re-run `npm run prep:media` whenever replacing with newly filmed master footage).
+- **`public/motion/horse-gallop.*`** (`9.70s` monochrome gallop loop) — Preprocessed from owner-supplied `media-src/horse-ref.mp4` via `scripts/prep-media.mjs` (green-plane extraction, Gaussian soften, neutral tone-curve keying on `#000`, `lutyuv=u=128:v=128` monochrome H.264/VP9/WebP at `720×400`, 30 fps, seamless loop cut at frame 291).
 - **`public/samples/*.jpg` & `.mp4`** — Studio curated calibration, dance portrait, and procedural mandala loops bundled for offline/local client-side rendering.

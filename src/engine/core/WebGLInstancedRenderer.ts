@@ -85,7 +85,7 @@ const FRAGMENT_SHADER_SOURCE = `#version 300 es
 precision mediump float;
 
 uniform sampler2D u_atlasTex;
-uniform vec2 u_cellSizePx;
+uniform highp vec2 u_cellSizePx;
 uniform float u_gutterPx;
 uniform float u_crtScanlineIntensity;
 uniform float u_crtScanlineDensity;
